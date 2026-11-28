@@ -1,1 +1,2 @@
-::: easyreflectometry.sample.collections.sample
+::: easyreflectometry.sample.collections.sample :::
+easyreflectometry.sample.labels

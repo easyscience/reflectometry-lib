@@ -55,9 +55,7 @@ class BaseCore(ModelBase):
         self._name = name
         self._interface = None
         # `user_data` is part of the legacy `BasedBase` API — a free-form dict
-        # callers stash arbitrary metadata in. Kept for back-compat with code
-        # like `Project.replace_models_from_orso` which stores the ORSO sample
-        # name on the model.
+        # callers stash arbitrary metadata in. Kept for back-compat.
         self.user_data: dict = {}
 
         # Transitional path: subclasses still pass parameter / child objects via
