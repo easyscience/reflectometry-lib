@@ -1347,7 +1347,8 @@ class Project:
     def add_sample_from_orso(self, sample: Sample) -> None:
         """Add a new model with the given sample to the existing model collection.
 
-        The created model is appended to :attr:`models`, its calculator interface is
+        The created model takes the sample's name (for a sample read from an ORSO file,
+        the file's sample name) and is appended to :attr:`models`; its calculator interface is
         set to the project's current calculator, and any materials referenced in the
         sample are added to the project's material collection.
 
@@ -1370,7 +1371,7 @@ class Project:
         # Take the collection's next colour: a supplied model keeps its own
         # colour, and the Model default would give every loaded sample the
         # same first palette colour.
-        model = Model(sample=sample, color=self._models.next_color())
+        model = Model(sample=sample, name=sample.name or 'Model', color=self._models.next_color())
         self.models.add_model(model)
         # Set interface after adding to collection
         model.interface = self._calculator
@@ -1384,7 +1385,7 @@ class Project:
         """Replace all models and materials with a single model from an ORSO sample.
 
         All existing models and their associated materials are removed. A new
-        model is created from *sample*, assigned to the project's calculator,
+        model is created from *sample*, named after it, assigned to the project's calculator,
         and the material collection is rebuilt from the new model only.
 
         Parameters
@@ -1400,9 +1401,7 @@ class Project:
         if sample is None:
             raise ValueError('The ORSO file does not contain a valid sample model definition.')
         self._check_sample_calculable(sample)
-        model = Model(sample=sample)
-        if sample.name:
-            model.user_data['original_name'] = sample.name  # Store original name for reference
+        model = Model(sample=sample, name=sample.name or 'Model')
         self.models = ModelCollection([model])
         model.interface = self._calculator
         self._materials = self._get_materials_from_model(model)

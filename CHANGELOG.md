@@ -11,6 +11,23 @@
   `ValueError` when a kept child cannot be placed in the copy, instead
   of building a default object in its place.
 
+## Samples
+
+- Behaviour change: `Project.replace_models_from_orso` names the new
+  model after the sample (`model.name`, e.g. the ORSO file's sample
+  name) instead of storing that name in
+  `model.user_data['original_name']`, which is no longer set. Before,
+  the model's own name stayed `Model`, so a program showing the stored
+  name had to clear it for a rename to show. `add_sample_from_orso`
+  names its model after the sample too; it used to name it `Model`.
+- New: `easyreflectometry.sample.labels.layer_labels(models)` gives a
+  readable name to every layer of a set of models
+  (`{id(layer): label}`), e.g. to label their parameters as the app's
+  parameter table does. A layer alone in its assembly goes by the
+  assembly's name, a layer of a multilayer by its own; layers of one
+  model still named alike go by assembly and position (`Twins layer 2`),
+  and a layer shared by several models is labelled once.
+
 # Version 2.0.0 (12 Nov 2026)
 
 Built on easyscience 3. Code written for 1.x needs the renames below,
