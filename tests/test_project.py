@@ -1178,7 +1178,7 @@ class TestProject:
         material_2 = Material(sld=5.0, isld=0.0, name='New Material 2')
         layer_1 = Layer(material=material_1, thickness=50, roughness=1, name='New Layer 1')
         layer_2 = Layer(material=material_2, thickness=100, roughness=2, name='New Layer 2')
-        new_sample = Sample(Multilayer([layer_1, layer_2]))
+        new_sample = Sample(Multilayer([layer_1, layer_2]), name='Si / film')
 
         # Then
         project.add_sample_from_orso(new_sample)
@@ -1186,6 +1186,7 @@ class TestProject:
         # Expect
         assert len(project._models) == initial_model_count + 1
         assert project._models[-1].sample == new_sample
+        assert project._models[-1].name == 'Si / film'
         # The interface should be set by add_sample_from_orso
         assert project._models[-1].interface == project._calculator
         assert len(project._materials) == initial_material_count + 2
@@ -1275,7 +1276,7 @@ class TestProject:
         # Create a new sample to replace all existing models
         new_material = Material(sld=5.0, isld=0.5, name='New Material')
         new_layer = Layer(material=new_material, thickness=50, roughness=2, name='New Layer')
-        new_sample = Sample(Multilayer([new_layer]))
+        new_sample = Sample(Multilayer([new_layer]), name='Si / film')
 
         # Then - replace all models with the new sample
         project.replace_models_from_orso(new_sample)
@@ -1283,6 +1284,9 @@ class TestProject:
         # Expect - only one model should remain
         assert len(project._models) == 1
         assert project._models[0].sample == new_sample
+        # Named after the sample in its name, not in user_data, so a rename shows
+        assert project._models[0].name == 'Si / film'
+        assert 'original_name' not in project._models[0].user_data
         # The interface should be set
         assert project._models[0].interface == project._calculator
         # Only the new material should be in the materials collection
