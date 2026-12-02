@@ -13,7 +13,10 @@ import weakref
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from typing import Any
 from typing import Dict
+from typing import Iterable
+from typing import Iterator
 from typing import List
 from typing import Mapping
 from typing import Optional
@@ -285,37 +288,42 @@ class Project:
         parameter, so it is fixed here, on every path that re-syncs the
         project (layer and coupling edits, engine switches, loading).
         """
-        coupled: set[int] = set()
-        magnetic: dict[int, object] = {}
-        for model in self._models:
-            for assembly in model.sample:
-                for layer in assembly.layers:
-                    material = getattr(layer, 'material', None)
-                    if getattr(material, 'magnetic_moment', None) is not None:
-                        magnetic[id(material)] = material
-                    if getattr(layer, 'rho_m_coupled', False):
-                        coupled.add(id(material))
-        for material in self._materials or []:
-            if getattr(material, 'magnetic_moment', None) is not None:
-                magnetic.setdefault(id(material), material)
+        magnetic, coupled = self._magnetic_materials()
         if not magnetic:
             return
         # A moment or density another parameter depends on (a user constraint)
         # still acts; the material's own derived SLDs do not count.
         own = {id(parameter) for material in magnetic.values() for parameter in (material.rho_m, material.sld, material.isld)}
-        referenced = {
+        referenced = self._constraint_sources(excluding=own)
+        for material_id, material in magnetic.items():
+            if material_id not in coupled:
+                _fix_unreferenced_magnetic_inputs(material, referenced)
+
+    def _magnetic_materials(self) -> tuple[dict[int, Any], set[int]]:
+        """The magnetic materials of the models and the material list, by id, and
+        the ids of those a layer couples its ``rho_m`` to."""
+        magnetic: dict[int, Any] = {}
+        coupled: set[int] = set()
+        for layer in _layers(self._models):
+            material = getattr(layer, 'material', None)
+            if _is_magnetic(material):
+                magnetic[id(material)] = material
+            if getattr(layer, 'rho_m_coupled', False):
+                coupled.add(id(material))
+        for material in self._materials or []:
+            if _is_magnetic(material):
+                magnetic.setdefault(id(material), material)
+        return magnetic, coupled
+
+    def _constraint_sources(self, excluding: set[int]) -> set[int]:
+        """Ids of the parameters the project's dependent parameters depend on,
+        leaving out the dependents listed (by id) in `excluding`."""
+        return {
             id(source)
             for parameter in self.parameters
-            if not parameter.independent and id(parameter) not in own
+            if not parameter.independent and id(parameter) not in excluding
             for source in parameter.dependency_map.values()
         }
-        for material_id, material in magnetic.items():
-            if material_id in coupled:
-                continue
-            if id(material.magnetic_moment) not in referenced:
-                _fix_if_free(material.magnetic_moment)
-            if not material.sld_coupled and id(material.density) not in referenced:
-                _fix_if_free(material.density)
 
     def _sync_layer_parameter_state(self, parameter: Parameter, kind: str, disabled_ids: set[int]) -> None:
         """Update a layer parameter's enabled state and pending default limits."""
@@ -3253,3 +3261,23 @@ def _fix_if_free(parameter: Parameter) -> None:
     """Fix an independent parameter that is free; dependent ones never fit."""
     if parameter.independent and not parameter.fixed:
         parameter.fixed = True
+
+
+def _layers(models: Iterable[Model]) -> Iterator[Any]:
+    """Every layer of every assembly of `models`, in order (a shared layer once per use)."""
+    for model in models:
+        for assembly in model.sample:
+            yield from assembly.layers
+
+
+def _is_magnetic(material: Any) -> bool:
+    return getattr(material, 'magnetic_moment', None) is not None
+
+
+def _fix_unreferenced_magnetic_inputs(material: Any, referenced: set[int]) -> None:
+    """Fix a magnetic material's moment, and its density when its nuclear SLD is
+    decoupled, unless a constraint uses them (`referenced` holds parameter ids)."""
+    if id(material.magnetic_moment) not in referenced:
+        _fix_if_free(material.magnetic_moment)
+    if not material.sld_coupled and id(material.density) not in referenced:
+        _fix_if_free(material.density)
