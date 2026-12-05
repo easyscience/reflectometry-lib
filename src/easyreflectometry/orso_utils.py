@@ -28,6 +28,7 @@ from typing import Union
 import numpy as np
 import scipp as sc
 from orsopy.fileio import Header
+from orsopy.fileio import model_complex
 from orsopy.fileio import model_language
 from orsopy.fileio import orso
 from orsopy.fileio.base import Column
@@ -47,6 +48,7 @@ from .sample.elements.layers.layer_magnetism import LayerMagnetism
 from .sample.elements.materials.material import Material
 from .sample.elements.materials.material_density import MaterialDensity
 from .sample.elements.materials.material_magnetic import MaterialMagnetic
+from .sample.elements.materials.material_mixture import MaterialMixture
 from .special.calculations import MAGNETIC_SCATTERING_LENGTH
 from .special.calculations import mass_density_from_number_density
 from .special.calculations import molecular_weight
@@ -499,7 +501,14 @@ def load_orso_model(orso_data) -> Sample:
             _generate_layer_material(block)
 
     # The ambient (first) and substrate (last) entries must be plain layers;
-    # flatten pathological edge sub-stacks.
+    # flatten pathological edge sub-stacks. A function block (a gradient)
+    # cannot be an ambient or a substrate.
+    for edge, block in (('first', orso_blocks[0]), ('last', orso_blocks[-1])):
+        if _is_function_block(block):
+            raise ValueError(
+                f'The {edge} ORSO stack item is a {type(block).__name__} block; '
+                'the ambient and the substrate must be plain layers.'
+            )
     if not isinstance(orso_blocks[0], model_language.Layer):
         warnings.warn('First ORSO stack item is a sub-stack; its layers are used directly.', UserWarning, stacklevel=2)
         orso_blocks = list(orso_blocks[0].resolve_to_layers()) + orso_blocks[1:]
@@ -507,14 +516,25 @@ def load_orso_model(orso_data) -> Sample:
         warnings.warn('Last ORSO stack item is a sub-stack; its layers are used directly.', UserWarning, stacklevel=2)
         orso_blocks = orso_blocks[:-1] + list(orso_blocks[-1].resolve_to_layers())
 
-    total_layers = sum(1 if isinstance(block, model_language.Layer) else max(len(block.sequence), 1) for block in orso_blocks)
+    total_layers = sum(
+        max(len(block.sequence), 1) if isinstance(block, model_language.SubStack) else 1 for block in orso_blocks
+    )
     if total_layers < 2:
         raise ValueError('ORSO stack must contain at least 2 layers (superphase and subphase).')
 
     logger.debug(f'Resolved blocks: {orso_blocks}')
 
+    # Materials of the plain layers, by model-language material: a gradient
+    # block mixes these instead of converting its end materials again.
+    converted_materials = {}
+
+    def convert_layer(orso_layer):
+        erl_layer = _convert_orso_layer_to_erl(orso_layer)
+        converted_materials.setdefault(id(orso_layer.material), erl_layer.material)
+        return erl_layer
+
     # Create Superphase from first layer (thickness=0, roughness=0, both fixed)
-    superphase_layer = _convert_orso_layer_to_erl(orso_blocks[0])
+    superphase_layer = convert_layer(orso_blocks[0])
     superphase_layer.thickness.value = 0.0
     superphase_layer.roughness.value = 0.0
     superphase_layer.thickness.fixed = True
@@ -522,7 +542,7 @@ def load_orso_model(orso_data) -> Sample:
     superphase = Multilayer(superphase_layer, name='Superphase')
 
     # Create Subphase from last layer (thickness=0 fixed, roughness enabled)
-    subphase_layer = _convert_orso_layer_to_erl(orso_blocks[-1])
+    subphase_layer = convert_layer(orso_blocks[-1])
     subphase_layer.thickness.value = 0.0
     subphase_layer.thickness.fixed = True
     subphase_layer.roughness.fixed = False
@@ -540,11 +560,19 @@ def load_orso_model(orso_data) -> Sample:
 
     for block in orso_blocks[1:-1]:
         if isinstance(block, model_language.Layer):
-            pending_layers.append(_convert_orso_layer_to_erl(block))
+            pending_layers.append(convert_layer(block))
+        elif _is_function_block(block):
+            # Converted once every plain layer is, see `converted_materials`.
+            flush_pending()
+            middle_assemblies.append(block)
         else:
             flush_pending()
             middle_assemblies.append(_convert_orso_substack_to_erl(block))
     flush_pending()
+    middle_assemblies = [
+        _convert_orso_function_block_to_erl(block, converted_materials) if _is_function_block(block) else block
+        for block in middle_assemblies
+    ]
 
     # Keep the historic single-group name; disambiguate multiple plain groups.
     plain_groups = [a for a in middle_assemblies if a.name == 'Loaded layer']
@@ -608,6 +636,66 @@ def _convert_orso_substack_to_erl(block) -> Multilayer:
     if repetitions > 1:
         return RepeatingMultilayer(erl_layers, repetitions=repetitions, name=name)
     return Multilayer(erl_layers, name=name)
+
+
+def _is_function_block(block) -> bool:
+    """Whether *block* is a model-language gradient between two materials (``FunctionTwoElements``)."""
+    return isinstance(block, model_complex.FunctionTwoElements)
+
+
+def _convert_orso_function_block_to_erl(block, converted_materials: Optional[dict] = None) -> Multilayer:
+    """Convert a ``FunctionTwoElements`` gradient into a multilayer of mixture slices.
+
+    orsopy slices the block (``slice_resolution``) and evaluates its function
+    for the fraction of ``material2`` in each slice. Each slice becomes a
+    :class:`MaterialMixture` of the two end materials with that fraction
+    (fixed), so the end materials stay editable and every slice follows them.
+    An end material that a plain layer of the stack already uses (by
+    model-language material, in *converted_materials*) is that layer's
+    material, so editing the layer moves the gradient as well. orsopy's own
+    slice materials are not used: their SLD needs ``pint``, and they would
+    lose the link to the end materials.
+    """
+    converted_materials = {} if converted_materials is None else converted_materials
+    name = getattr(block, 'original_name', None) or 'Gradient'
+    slices = block.resolve_to_layers()
+    end_materials = []
+    for key, orso_material in zip((block.material1, block.material2), block._materials):
+        if isinstance(orso_material, model_language.Layer):
+            orso_material = orso_material.material
+        if id(orso_material) in converted_materials:
+            end_materials.append(converted_materials[id(orso_material)])
+            continue
+        try:
+            orso_material.generate_density()
+        except Exception as e:
+            warnings.warn(f'Could not resolve material "{key}" of ORSO block "{name}": {e}', UserWarning, stacklevel=4)
+        material, rho_m = _convert_orso_material_to_erl(orso_material, key)
+        if rho_m is not None:
+            warnings.warn(
+                f'The magnetic moment of "{key}" in ORSO block "{name}" is not imported: gradient slices are not magnetic.',
+                UserWarning,
+                stacklevel=4,
+            )
+        end_materials.append(material)
+
+    layers = []
+    for index, orso_slice in enumerate(slices, start=1):
+        composition = orso_slice.material.composition
+        fraction = composition.get(block.material2, 0.0) if block.material1 != block.material2 else 0.0
+        mixture = MaterialMixture(
+            material_a=end_materials[0], material_b=end_materials[1], fraction=fraction, name=f'{name} slice {index}'
+        )
+        mixture.fraction.fixed = True
+        layers.append(
+            Layer(
+                material=mixture,
+                thickness=_length_to_angstrom(orso_slice.thickness),
+                roughness=_length_to_angstrom(orso_slice.roughness),
+                name=f'{name} slice {index}',
+            )
+        )
+    return Multilayer(layers, name=name)
 
 
 def _convert_orso_layer_to_erl(layer):

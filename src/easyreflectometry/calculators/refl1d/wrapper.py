@@ -109,9 +109,9 @@ class Refl1dWrapper(StatelessWrapperBase):
 
     def sld_profile(self, model_id: str | None = None) -> tuple[np.ndarray, np.ndarray]:
         """z and sld(z) of the model."""
-        z, sld, _ = self._profile_experiment(model_id).smooth_profile()
-        # -1 to reverse the order
-        return z, sld[::-1]
+        experiment = self._profile_experiment(model_id)
+        z, sld, _ = experiment.smooth_profile()
+        return _depth_below_surface(experiment, z), sld[::-1]
 
     def magnetic_sld_profile(self, model_id: str | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """z, sld(z), magnetic sld rhoM(z) and magnetic angle thetaM(z).
@@ -125,8 +125,7 @@ class Refl1dWrapper(StatelessWrapperBase):
         experiment = self._profile_experiment(model_id)
         z, sld, _, _, _ = experiment.magnetic_smooth_profile()
         sld_magnetic, theta_magnetic = self._smoothed_magnetic_vector(experiment, z)
-        # -1 to reverse the order
-        return z, sld[::-1], sld_magnetic[::-1], theta_magnetic[::-1]
+        return _depth_below_surface(experiment, z), sld[::-1], sld_magnetic[::-1], theta_magnetic[::-1]
 
     def _profile_experiment(self, model_id: str | None) -> names.Experiment:
         """An experiment that only renders the sample: the probe is a dummy.
@@ -184,6 +183,21 @@ class Refl1dWrapper(StatelessWrapperBase):
         magnitude = np.hypot(parallel, perpendicular)
         angle = (DEFAULT_THETA_M + np.degrees(np.arctan2(perpendicular, parallel))) % 360.0
         return magnitude, angle
+
+
+def _depth_below_surface(experiment: names.Experiment, z: np.ndarray) -> np.ndarray:
+    """refl1d's profile *z* turned into depth below the top interface, ascending.
+
+    refl1d builds the sample substrate first, so its z runs from the substrate
+    up, with margins that depend on the outer roughnesses. easyreflectometry
+    (like refnx) puts z = 0 at the superphase interface and z > 0 into the
+    sample. Reflecting about the top interface, together with reversing the
+    profile values, gives that. Reversing the values alone does not: it
+    shifts the profile whenever the two margins differ.
+    """
+    slabs = experiment._render_slabs()
+    top_interface = float(np.sum(slabs.w[:-1]) + slabs._z_offset)
+    return top_interface - z[::-1]
 
 
 def _kernel_inputs(model: Model, magnetism: bool) -> tuple:

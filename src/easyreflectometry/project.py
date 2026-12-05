@@ -1070,7 +1070,16 @@ class Project:
 
     def set_model_for_experiment(self, index: int, model_index: int) -> None:
         """Bind the experiment at `index` to the model at `model_index`."""
-        self._experiments[index].model = self._models[model_index]
+        experiment = self._experiments[index]
+        model = self._models[model_index]
+        experiment.model = model
+        datasets = (
+            [experiment[channel] for channel in experiment.available_channels]
+            if isinstance(experiment, PolarizedDataSet)
+            else [experiment]
+        )
+        for dataset in datasets:
+            self._settle_unmeasured_resolution(dataset, model)
 
     def experiments_for_model(self, model_index: int) -> List[int]:
         """Keys of the experiments bound to the model at `model_index`."""
@@ -1529,6 +1538,19 @@ class Project:
             self._apply_resolution_function(experiment, model)
         else:
             experiment.resolution_function = resolution_from_dataset(experiment)
+            self._settle_unmeasured_resolution(experiment, model)
+
+    def _settle_unmeasured_resolution(self, dataset: DataSet1D, model: Model) -> None:
+        """Give a dataset with no resolution of its own 5 % FWHM unless *model*'s resolution is a percentage.
+
+        A dataset without a resolution follows its model's. That is meant for
+        the model's percentage, which the user sets; a model whose resolution
+        came from another dataset's measured sQz would otherwise smear this
+        dataset with that dataset's widths. Same rule as for merged points,
+        see `_fill_resolution_for`.
+        """
+        if dataset.resolution_function is None and self._fill_resolution_for(model) is None:
+            dataset.resolution_function = PercentageFwhm(5.0)
 
     def load_new_experiment(self, path: Union[Path, str], data_group=None) -> None:
         """Load new experiment.
@@ -1928,6 +1950,8 @@ class Project:
             first_dataset = experiment[experiment.available_channels[0]]
             self._auto_set_background(first_dataset)
             self._apply_resolution_function(first_dataset, model)
+        for channel in experiment.available_channels:
+            self._settle_unmeasured_resolution(experiment[channel], model)
 
         self._experiments[new_index] = experiment
         self._with_experiments = True

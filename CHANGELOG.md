@@ -1,5 +1,26 @@
 # Unreleased
 
+## Calculators
+
+- Fix: the refl1d `sld_profile` and `magnetic_sld_profile` now give z as
+  depth below the top (superphase) interface, as refnx does. Before, the
+  profile values were reversed but z was not, so the profile was shifted
+  by the difference of refl1d's two outer margins, which follow the
+  outer roughnesses: about 80 Å for a 2 Å top and a 30 Å substrate
+  roughness. Volume fraction profiles, which put z = 0 at the top
+  interface, did not line up with it.
+
+## Resolution
+
+- Fix: a dataset without a measured resolution (no sQz), loaded onto a
+  model that already has a dataset, is smeared with 5 % FWHM. Before, it
+  followed the model's resolution, which is the first dataset's measured
+  `Pointwise` when that one had sQz, so it was fitted and plotted with
+  another file's widths. It still follows the model when the model's
+  resolution is a percentage. The same holds for a polarized channel
+  without sQz next to one with it, and for an experiment moved to
+  another model with `Project.set_model_for_experiment`.
+
 ## Multiple contrasts
 
 - Fix: `derive_contrast` (and `Project.add_contrast`) used a
@@ -13,6 +34,15 @@
 
 ## Samples
 
+- Fix: `load_orso_model` reads a `FunctionTwoElements` sub-stack (a
+  gradient between two materials) as a multilayer of slices, each a
+  `MaterialMixture` of the two end materials with the fixed fraction the
+  block's function gives at that slice. Before, it raised
+  `AttributeError: 'FunctionTwoElements' object has no attribute 'sequence'`.
+  An end material that a plain layer of the stack also uses is that
+  layer's material, so editing the layer moves the gradient. A gradient
+  as the first or last stack item raises `ValueError`; the ambient and
+  the substrate must be plain layers.
 - Behaviour change: `Project.replace_models_from_orso` names the new
   model after the sample (`model.name`, e.g. the ORSO file's sample
   name) instead of storing that name in
