@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import os
+from importlib.metadata import version
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -70,6 +71,17 @@ class TestSummary:
         # Expect
         assert 'figures result html' in result
 
+    def test_each_section_is_a_table_of_its_own(self, project: Project) -> None:
+        # A long project description must not widen the columns of the parameter table
+        html = Summary(project).compile_html_summary()
+
+        tables = [chunk.split('</table>')[0] for chunk in html.split('<table>')[1:]]
+        [project_table] = [table for table in tables if 'Description' in table]
+        [sample_table] = [table for table in tables if '<th>Unit</th>' in table]
+        assert project_table is not sample_table
+        assert 'Description' not in sample_table
+        assert 'Calculation engine' not in sample_table
+
     def test_save_html_summary(self, project: Project, tmp_path) -> None:
         # When
         summary = Summary(project)
@@ -108,6 +120,15 @@ class TestSummary:
         # Expect
         assert 'DefaultEasyReflectometryProject' in html
         assert 'Reflectometry, 1D' in html
+        assert 'Report created' in html
+        assert 'report_created' not in html
+        assert f'easyreflectometry {version("easyreflectometry")}' in html
+        assert f'easyscience {version("easyscience")}' in html
+
+    def test_an_application_lists_itself_first(self, project: Project) -> None:
+        html = Summary(project, software={'EasyReflectometry app': '1.7.0'})._project_information_section()
+
+        assert f'EasyReflectometry app 1.7.0, easyreflectometry {version("easyreflectometry")}' in html
 
     def test_sample_section(self, project: Project) -> None:
         # When
@@ -140,6 +161,9 @@ class TestSummary:
         assert 'Example data file from refnx docs' in html
         assert 'No. of data points' in html
         assert '408' in html
+        # The file name, not the folders it came from
+        assert '<td>example.ort</td>' in html
+        assert PATH_STATIC not in html
         assert 'Resolution function' in html
         assert 'Pointwise' in html
 
@@ -208,7 +232,7 @@ class TestSummary:
         html = summary._refinement_section()
 
         # Expect
-        assert 'refnx' in html
+        assert f'refnx (v{version("refnx")})' in html
         assert 'LMFit_leastsq' in html
         assert 'No. of parameters (all models):' in html
         assert 'No. of fixed parameters (all models):' in html

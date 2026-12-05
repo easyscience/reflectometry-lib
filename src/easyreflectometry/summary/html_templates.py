@@ -15,40 +15,32 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </style>
 
     <body>
+        <!-- Each section is a table of its own, so a long cell in one (the
+             project description, say) does not widen the columns of another. -->
+
+        <h1>Summary</h1>
+
+        <!-- Project -->
         <table>
-
-            <!-- Summary title -->
-            <tr>
-                <td><h1>Summary</h1></td>
-            </tr>
-
-            <!-- Project -->
             project_information_section
+        </table>
 
-            <tr></tr>
-
-            <!-- Sample -->
-            <tr>
-                <td><h2>Sample</h2></td>
-            </tr>
+        <!-- Sample -->
+        <h2>Sample</h2>
+        <table>
             sample_section
+        </table>
 
-            <tr></tr>
-
-            <!-- Experiments -->
-            <tr>
-                <td><h2>Experiments</h2></td>
-            </tr>
+        <!-- Experiments -->
+        <h2>Experiments</h2>
+        <table>
             experiments_section
+        </table>
 
-            <tr></tr>
-
-            <!-- Analysis -->
-            <tr>
-                <td><h2>Refinement</h2></td>
-            </tr>
+        <!-- Analysis -->
+        <h2>Refinement</h2>
+        <table>
             refinement_section
-
         </table>
 
         figures_section
@@ -73,6 +65,14 @@ HTML_PROJECT_INFORMATION_TEMPLATE = """
 <tr>
     <td>No. of experiments</td>
     <td>num_experiments</td>
+</tr>
+<tr>
+    <td>Report created</td>
+    <td>report_created</td>
+</tr>
+<tr>
+    <td>Software</td>
+    <td>software_versions</td>
 </tr>
 """
 
@@ -102,6 +102,10 @@ HTML_DATA_COLLECTION_TEMPLATE = """
 <tr>
     <td>Measured intensity range:</td>
     <td>[range_min, range_max]</td>
+</tr>
+<tr>
+    <td>Data file(s)</td>
+    <td>data_files</td>
 </tr>
 <tr>
     <td>No. of data points</td>

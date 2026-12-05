@@ -42,6 +42,9 @@ class DataSet1D:
         self.resolution_function = resolution_function
         #: Whether :meth:`Project.prepare_fit` fits this experiment by default.
         self.include_in_fit = True
+        #: The files the points were loaded from, as given to the loader (several
+        #: for a merged experiment); empty when it was not loaded from a file.
+        self.source_files: list[str] = []
         if y is not None and model is not None and auto_background:
             self._model.background = max(np.min(y), 1e-10)
 

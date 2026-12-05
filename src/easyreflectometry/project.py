@@ -1566,6 +1566,7 @@ class Project:
         if data_group is None:
             data_group = load_measurement_file(str(path))
         new_experiment = load_as_dataset(str(path), data_group=data_group)
+        new_experiment.source_files = [str(path)]
         new_index = len(self._experiments)
 
         model_index = 0
@@ -1632,6 +1633,7 @@ class Project:
             fallback_name = f'Experiment {len(self._experiments) + offset}'
             new_experiment = dataset_from_datagroup(data_group, data_key=data_key)
             new_experiment.name = fallback_name
+            new_experiment.source_files = [str(path)]
             self._apply_experiment_metadata(path, new_experiment, fallback_name, data_group=data_group, data_key=data_key)
             new_experiments.append(new_experiment)
 
@@ -1651,6 +1653,7 @@ class Project:
                 '(use load_all_experiments_from_file to load each dataset of this file as its own experiment).'
             )
         dataset = load_as_dataset(str(path), data_group=data_group)
+        dataset.source_files = [str(path)]
         self._apply_experiment_metadata(path, dataset, Path(path).name, data_group=data_group)
         return dataset
 
@@ -1827,6 +1830,7 @@ class Project:
             dataset = load_as_dataset(str(path), data_group=data_group)
             # Keep the source file visible per channel (file → channel provenance).
             dataset.name = f'{channel.value}: {Path(path).name}'
+            dataset.source_files = [str(path)]
             channels[channel] = dataset
             if title_data_group is None:
                 title_data_group = data_group
@@ -1898,6 +1902,7 @@ class Project:
         for channel, label in channels.items():
             dataset = dataset_from_datagroup(data_group, data_key=f'R_{label}')
             dataset.name = f'{channel.value}: {label}'
+            dataset.source_files = [str(path)]
             channel_datasets[channel] = dataset
 
         return self._register_polarized_experiment(channel_datasets, model_index, str(path), data_group)
@@ -1981,6 +1986,7 @@ class Project:
         """Load experiment for model at index."""
         data_group = load_measurement_file(str(path))
         experiment = load_as_dataset(str(path), data_group=data_group)
+        experiment.source_files = [str(path)]
 
         self._apply_experiment_metadata(path, experiment, f'Experiment {index}', data_group=data_group)
         self._bind_loaded_dataset(experiment, self.models[index], replacing=self._experiments.get(index))
@@ -2880,6 +2886,7 @@ class Project:
         project_dict['experiments_model_indices'] = {}
         project_dict['experiments_names'] = {}
         project_dict['experiments_fit_scope'] = {}
+        project_dict['experiments_source_files'] = {}
 
         for key, experiment in self._experiments.items():
             if isinstance(experiment, PolarizedDataSet):
@@ -2927,6 +2934,11 @@ class Project:
         """Record the experiment's name, fit inclusion and model index."""
         project_dict['experiments_names'][key] = experiment.name
         project_dict['experiments_fit_scope'][key] = experiment.include_in_fit
+        if isinstance(experiment, PolarizedDataSet):
+            source_files = {channel.value: list(experiment[channel].source_files) for channel in experiment.available_channels}
+        else:
+            source_files = list(experiment.source_files)
+        project_dict['experiments_source_files'][key] = source_files
         model_index = self._model_index_for_experiment(experiment)
         if model_index is not None:
             project_dict['experiments_model_indices'][key] = model_index
@@ -3017,8 +3029,19 @@ class Project:
             else:
                 experiment = self._dataset_from_dict(name, raw, model)
             experiment.include_in_fit = project_dict.get('experiments_fit_scope', {}).get(key, True) is not False
+            self._restore_source_files(experiment, project_dict.get('experiments_source_files', {}).get(key))
             experiments[int(key)] = experiment
         return experiments
+
+    @staticmethod
+    def _restore_source_files(experiment, saved) -> None:
+        """Restore the files an experiment was loaded from; files saved before they were recorded have none."""
+        if isinstance(experiment, PolarizedDataSet):
+            saved = saved if isinstance(saved, dict) else {}
+            for channel in experiment.available_channels:
+                experiment[channel].source_files = [str(path) for path in saved.get(channel.value, [])]
+        elif isinstance(saved, list):
+            experiment.source_files = [str(path) for path in saved]
 
     def _dataset_from_dict(self, name: str, raw: list, model: Optional[Model]) -> DataSet1D:
         """Reconstruct an unpolarized experiment serialized by `_as_dict_add_experiments`."""

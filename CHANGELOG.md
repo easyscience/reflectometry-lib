@@ -1,5 +1,24 @@
 # Unreleased
 
+## Data and reports
+
+- New: `DataSet1D.source_files`, the file(s) a dataset was loaded from,
+  as given to the loader. Every `Project` loader records it (each
+  channel of a polarized experiment its own), `merge_datasets` and
+  `append_to_experiment_at_index` combine them, and a project file keeps
+  them (`experiments_source_files`; older files load with none).
+- New: the summary report gives the date and time it was made, the
+  versions of easyreflectometry and easyscience, the data file names of
+  each experiment (names only, not folders) and the calculator's
+  version. `Summary(project, software={...})` lists further software
+  first; the app names itself there. The unused "Measured intensity
+  range" unit was removed.
+- Fix: each section of the summary report (project information, sample,
+  experiments, refinement) is a table of its own. They were rows of one
+  table, so the longest cell of any section (typically the project
+  description) set the width of the parameter values' column and left a
+  wide gap between each value and its unit.
+
 ## Fitting
 
 - Fix: an LMFit `leastsq` fit starts a free parameter that sits on one
