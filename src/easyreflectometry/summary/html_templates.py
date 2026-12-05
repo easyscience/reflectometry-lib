@@ -12,6 +12,21 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         th {
             text-align: left;
         }
+        /* Column widths for the PDF converter, which otherwise shares a
+           table's width out evenly over its columns. The app's rich-text
+           view ignores widths set by class and sizes the columns to fit. */
+        .label-column {
+            width: 35%;
+        }
+        .value-column {
+            width: 65%;
+        }
+        .name-column {
+            width: 58%;
+        }
+        .number-column {
+            width: 14%;
+        }
     </style>
 
     <body>
@@ -21,6 +36,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <h1>Summary</h1>
 
         <!-- Project -->
+        <h3>Project information</h3>
         <table>
             project_information_section
         </table>
@@ -51,12 +67,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
 HTML_PROJECT_INFORMATION_TEMPLATE = """
 <tr>
-    <td><h3>Project information</h3></td>
-</tr>
-
-<tr>
-    <th>Title</th>
-    <th>project_title</th>
+    <th class="label-column">Title</th>
+    <th class="value-column">project_title</th>
 </tr>
 <tr>
     <td>Description</td>
@@ -78,10 +90,10 @@ HTML_PROJECT_INFORMATION_TEMPLATE = """
 
 HTML_PARAMETER_HEADER_TEMPLATE = """
 <tr>
-    <th>parameter_name</th>
-    <th>parameter_value</th>
-    <th>parameter_unit</th>
-    <th>parameter_error</th>
+    <th class="name-column">parameter_name</th>
+    <th class="number-column">parameter_value</th>
+    <th class="number-column">parameter_unit</th>
+    <th class="number-column">parameter_error</th>
 </tr>
 """
 
@@ -96,8 +108,8 @@ HTML_PARAMETER_TEMPLATE = """
 
 HTML_DATA_COLLECTION_TEMPLATE = """
 <tr>
-    <th>Experiment datablock</th>
-    <th>experiment_name</th>
+    <th class="label-column">Experiment datablock</th>
+    <th class="value-column">experiment_name</th>
 </tr>
 <tr>
     <td>Measured intensity range:</td>
@@ -120,8 +132,8 @@ HTML_DATA_COLLECTION_TEMPLATE = """
 
 HTML_REFINEMENT_TEMPLATE = """
 <tr>
-    <td>Calculation engine</td>
-    <td>calculation_engine</td>
+    <td class="label-column">Calculation engine</td>
+    <td class="value-column">calculation_engine</td>
 </tr>
 <tr>
     <td>Minimization engine</td>

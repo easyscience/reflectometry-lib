@@ -77,7 +77,7 @@ class TestSummary:
 
         tables = [chunk.split('</table>')[0] for chunk in html.split('<table>')[1:]]
         [project_table] = [table for table in tables if 'Description' in table]
-        [sample_table] = [table for table in tables if '<th>Unit</th>' in table]
+        [sample_table] = [table for table in tables if '>Unit</th>' in table]
         assert project_table is not sample_table
         assert 'Description' not in sample_table
         assert 'Calculation engine' not in sample_table

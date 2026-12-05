@@ -17,7 +17,10 @@
   experiments, refinement) is a table of its own. They were rows of one
   table, so the longest cell of any section (typically the project
   description) set the width of the parameter values' column and left a
-  wide gap between each value and its unit.
+  wide gap between each value and its unit. In the PDF, whose converter
+  shares a table's width out evenly over its columns, the tables now
+  have set column widths, so parameter names no longer wrap in a quarter
+  of the page.
 
 ## Fitting
 
