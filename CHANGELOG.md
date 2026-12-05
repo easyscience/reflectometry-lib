@@ -1,5 +1,25 @@
 # Unreleased
 
+## Fitting
+
+- Fix: an LMFit `leastsq` fit starts a free parameter that sits on one
+  of its (two) bounds `LEASTSQ_BOUND_OFFSET` (1e-4) of its range inside
+  it, and warns that it did. Before, it only warned: `leastsq`'s bound
+  transform has no slope at the bound, so such a parameter was not moved
+  and the fit could stop far from the minimum. Refitting after a fit
+  that ended on a bound started exactly there. On `e361r.txt`, from
+  starts near the optimum with the D2O SLD on its upper bound, the fit
+  stopped at about three times the attainable χ² (see
+  `tests/integration/convergence/reference.md`). A parameter with a
+  bound on one side only is still just reported.
+- New: BUMPS restarts in `FitSettings`. Every BUMPS method takes
+  `starts` (runs from different starting points, the best kept) and
+  `jump` (restart distance from the best point, as a fraction of each
+  range; 0 restarts at random), and `Bumps_simplex` its initial simplex
+  size `radius`. A GUI listing `option_schema` offers them. LMFit's
+  `powell` and `cobyla` still have no options: their scipy options
+  replace LMFit's own, iteration budget included.
+
 ## Calculators
 
 - Fix: the refl1d `sld_profile` and `magnetic_sld_profile` now give z as

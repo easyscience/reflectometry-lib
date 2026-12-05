@@ -309,8 +309,29 @@ class TestOptions:
         settings.set_option('rhobeg', 2e-3)
         settings.validate()
 
-    def test_bumps_has_no_options(self):
-        assert fit_settings_module.option_schema(Minimizers.Bumps_simplex) == []
+    @pytest.mark.parametrize(
+        ('minimizer', 'names'),
+        [
+            (Minimizers.Bumps_simplex, ['radius', 'starts', 'jump']),
+            (Minimizers.Bumps_newton, ['starts', 'jump']),
+            (Minimizers.Bumps_lm, ['starts', 'jump']),
+            (Minimizers.LMFit_powell, []),
+            (Minimizers.LMFit_cobyla, []),
+        ],
+    )
+    def test_option_catalogue(self, minimizer, names):
+        assert [option.name for option in fit_settings_module.option_schema(minimizer)] == names
+
+    @pytest.mark.parametrize(('name', 'value'), [('starts', 0), ('starts', 2.0), ('jump', -0.1), ('radius', 0.0)])
+    def test_invalid_bumps_options_are_rejected(self, name, value):
+        with pytest.raises(ValueError):
+            FitSettings(minimizer=Minimizers.Bumps_simplex).set_option(name, value)
+
+    def test_bumps_options_are_plain_keyword_arguments(self):
+        settings = FitSettings(minimizer=Minimizers.Bumps_lm, tolerance=1e-6)
+        settings.set_option('starts', 3)
+        settings.set_option('jump', 0.1)
+        assert settings.engine_kwargs() == {'starts': 3, 'jump': 0.1}
 
     def test_options_are_kept_per_minimizer(self):
         settings = FitSettings(minimizer=Minimizers.LMFit_cobyla)
@@ -506,6 +527,28 @@ class TestNativeBoundary:
         with _stops_at_the_engine():
             project.fitter.fit_single_data_set_1d(_dataset())
         assert (seen['rhobeg'], seen['rhoend']) == (0.25, 1e-3)
+
+    @pytest.mark.parametrize('minimizer', [Minimizers.Bumps_simplex, Minimizers.Bumps_newton, Minimizers.Bumps_lm])
+    def test_bumps_restarts_reach_bumps(self, monkeypatch, minimizer):
+        from bumps import fitters
+
+        runs = []
+        multistart_solve = fitters.MultiStart.solve
+
+        def counting_solve(self, monitors, mapper=None, **options):
+            runs.append((options.get('starts'), options.get('jump')))
+            return multistart_solve(self, monitors, mapper=mapper, **options)
+
+        monkeypatch.setattr(fitters.MultiStart, 'solve', counting_solve)
+        project = self._project(minimizer)
+        project.fit_settings.max_evaluations = 20
+        project.fit_settings.set_option('starts', 3)
+        project.fit_settings.set_option('jump', 0.1)
+
+        result = project.fitter.fit_single_data_set_1d(_dataset())
+
+        assert runs == [(3, 0.1)]
+        assert result.n_evaluations > 0
 
     def test_differential_evolution_seed_is_reproducible(self):
         values = []
