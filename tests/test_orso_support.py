@@ -564,6 +564,17 @@ class TestStackShapes:
         assert all(layer.material.material_a is sample[1].layers[0].material for layer in slices)
         assert all(layer.material.material_b is sample[-1].layers[0].material for layer in slices)
 
+    def test_function_block_volume_fractions_mix_the_end_materials(self, tmp_path):
+        from easyreflectometry.sample import volume_fraction_profile
+
+        sample = _sample_from(_write_ort(tmp_path / 'gradient.ort', self._gradient_model('air | Ni | grad | Si')))
+
+        profile = volume_fraction_profile(sample, z=np.array([10.0 + 5.0 + 10.0 * i for i in range(5)]))
+        phi = {profile.labels[key]: values for key, values in profile.fractions.items()}
+        # the slices add no components of their own: at each slice centre, Si is the slice's fraction
+        assert phi['Si'] == pytest.approx([0.1, 0.3, 0.5, 0.7, 0.9], abs=0.05)
+        assert profile.total == pytest.approx(1.0, abs=1e-12)
+
     def test_function_block_as_ambient_or_substrate_raises(self, tmp_path):
         model = self._gradient_model('grad | Si')
         with pytest.raises(ValueError, match='first ORSO stack item is a FunctionTwoElements block'):

@@ -169,6 +169,8 @@ HTML_FIGURES_TEMPLATE = """
 <img src="path_sld_plot" alt="SLD plot" width="640" height="480">
 <br>
 <img src="path_fit_experiment_plot" alt="Fit experiment plot" width="640" height="480">
+<br>
+<img src="path_volume_fraction_plot" alt="Volume fraction plot" width="640" height="480">
 """
 
 # Interactive figures for HTML reports. The plotly ``<div>``s carry their own
@@ -179,4 +181,6 @@ HTML_INTERACTIVE_FIGURES_TEMPLATE = """
 sld_plot_div
 <br>
 fit_experiment_plot_div
+<br>
+volume_fraction_plot_div
 """

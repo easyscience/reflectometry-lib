@@ -2,6 +2,9 @@
 
 ## Data and reports
 
+- New: the summary report has a volume fraction figure, one panel per
+  model on a shared z axis (`Summary.save_volume_fraction_plot` for the
+  PDF, an interactive plotly figure in the HTML report).
 - New: `DataSet1D.source_files`, the file(s) a dataset was loaded from,
   as given to the loader. Every `Project` loader records it (each
   channel of a polarized experiment its own), `merge_datasets` and
@@ -76,6 +79,17 @@
 
 ## Samples
 
+- New: `VolumeFractionProfile.materials` maps each component to the
+  material it stands for (the first of a merged group; `None` for a
+  group made by `grouped()`), e.g. to colour a trace by material.
+- New: `VolumeFractionProfile.excursions()` lists the components whose
+  fraction leaves `[0, 1]`, with their lowest and highest fraction and
+  the depths of both, so a program can report an inadmissible profile
+  without catching the warning. `VolumeFractionWarning` is built from it
+  and now also reports a fraction above one.
+- Fix: `plot_volume_fraction` widens the upper y-limit when a fraction
+  exceeds one. Before, the limit was fixed at 1.05 and such a fraction
+  was clipped, contrary to the docstring.
 - Fix: `load_orso_model` reads a `FunctionTwoElements` sub-stack (a
   gradient between two materials) as a multilayer of slices, each a
   `MaterialMixture` of the two end materials with the fixed fraction the
