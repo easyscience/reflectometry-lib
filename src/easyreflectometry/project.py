@@ -13,7 +13,10 @@ import weakref
 from dataclasses import dataclass
 from dataclasses import field
 from pathlib import Path
+from typing import Any
 from typing import Dict
+from typing import Iterable
+from typing import Iterator
 from typing import List
 from typing import Mapping
 from typing import Optional
@@ -285,37 +288,42 @@ class Project:
         parameter, so it is fixed here, on every path that re-syncs the
         project (layer and coupling edits, engine switches, loading).
         """
-        coupled: set[int] = set()
-        magnetic: dict[int, object] = {}
-        for model in self._models:
-            for assembly in model.sample:
-                for layer in assembly.layers:
-                    material = getattr(layer, 'material', None)
-                    if getattr(material, 'magnetic_moment', None) is not None:
-                        magnetic[id(material)] = material
-                    if getattr(layer, 'rho_m_coupled', False):
-                        coupled.add(id(material))
-        for material in self._materials or []:
-            if getattr(material, 'magnetic_moment', None) is not None:
-                magnetic.setdefault(id(material), material)
+        magnetic, coupled = self._magnetic_materials()
         if not magnetic:
             return
         # A moment or density another parameter depends on (a user constraint)
         # still acts; the material's own derived SLDs do not count.
         own = {id(parameter) for material in magnetic.values() for parameter in (material.rho_m, material.sld, material.isld)}
-        referenced = {
+        referenced = self._constraint_sources(excluding=own)
+        for material_id, material in magnetic.items():
+            if material_id not in coupled:
+                _fix_unreferenced_magnetic_inputs(material, referenced)
+
+    def _magnetic_materials(self) -> tuple[dict[int, Any], set[int]]:
+        """The magnetic materials of the models and the material list, by id, and
+        the ids of those a layer couples its ``rho_m`` to."""
+        magnetic: dict[int, Any] = {}
+        coupled: set[int] = set()
+        for layer in _layers(self._models):
+            material = getattr(layer, 'material', None)
+            if _is_magnetic(material):
+                magnetic[id(material)] = material
+            if getattr(layer, 'rho_m_coupled', False):
+                coupled.add(id(material))
+        for material in self._materials or []:
+            if _is_magnetic(material):
+                magnetic.setdefault(id(material), material)
+        return magnetic, coupled
+
+    def _constraint_sources(self, excluding: set[int]) -> set[int]:
+        """Ids of the parameters the project's dependent parameters depend on,
+        leaving out the dependents listed (by id) in `excluding`."""
+        return {
             id(source)
             for parameter in self.parameters
-            if not parameter.independent and id(parameter) not in own
+            if not parameter.independent and id(parameter) not in excluding
             for source in parameter.dependency_map.values()
         }
-        for material_id, material in magnetic.items():
-            if material_id in coupled:
-                continue
-            if id(material.magnetic_moment) not in referenced:
-                _fix_if_free(material.magnetic_moment)
-            if not material.sld_coupled and id(material.density) not in referenced:
-                _fix_if_free(material.density)
 
     def _sync_layer_parameter_state(self, parameter: Parameter, kind: str, disabled_ids: set[int]) -> None:
         """Update a layer parameter's enabled state and pending default limits."""
@@ -1070,7 +1078,16 @@ class Project:
 
     def set_model_for_experiment(self, index: int, model_index: int) -> None:
         """Bind the experiment at `index` to the model at `model_index`."""
-        self._experiments[index].model = self._models[model_index]
+        experiment = self._experiments[index]
+        model = self._models[model_index]
+        experiment.model = model
+        datasets = (
+            [experiment[channel] for channel in experiment.available_channels]
+            if isinstance(experiment, PolarizedDataSet)
+            else [experiment]
+        )
+        for dataset in datasets:
+            self._settle_unmeasured_resolution(dataset, model)
 
     def experiments_for_model(self, model_index: int) -> List[int]:
         """Keys of the experiments bound to the model at `model_index`."""
@@ -1529,6 +1546,19 @@ class Project:
             self._apply_resolution_function(experiment, model)
         else:
             experiment.resolution_function = resolution_from_dataset(experiment)
+            self._settle_unmeasured_resolution(experiment, model)
+
+    def _settle_unmeasured_resolution(self, dataset: DataSet1D, model: Model) -> None:
+        """Give a dataset with no resolution of its own 5 % FWHM unless *model*'s resolution is a percentage.
+
+        A dataset without a resolution follows its model's. That is meant for
+        the model's percentage, which the user sets; a model whose resolution
+        came from another dataset's measured sQz would otherwise smear this
+        dataset with that dataset's widths. Same rule as for merged points,
+        see `_fill_resolution_for`.
+        """
+        if dataset.resolution_function is None and self._fill_resolution_for(model) is None:
+            dataset.resolution_function = PercentageFwhm(5.0)
 
     def load_new_experiment(self, path: Union[Path, str], data_group=None) -> None:
         """Load new experiment.
@@ -1544,6 +1574,7 @@ class Project:
         if data_group is None:
             data_group = load_measurement_file(str(path))
         new_experiment = load_as_dataset(str(path), data_group=data_group)
+        new_experiment.source_files = [str(path)]
         new_index = len(self._experiments)
 
         model_index = 0
@@ -1610,6 +1641,7 @@ class Project:
             fallback_name = f'Experiment {len(self._experiments) + offset}'
             new_experiment = dataset_from_datagroup(data_group, data_key=data_key)
             new_experiment.name = fallback_name
+            new_experiment.source_files = [str(path)]
             self._apply_experiment_metadata(path, new_experiment, fallback_name, data_group=data_group, data_key=data_key)
             new_experiments.append(new_experiment)
 
@@ -1629,6 +1661,7 @@ class Project:
                 '(use load_all_experiments_from_file to load each dataset of this file as its own experiment).'
             )
         dataset = load_as_dataset(str(path), data_group=data_group)
+        dataset.source_files = [str(path)]
         self._apply_experiment_metadata(path, dataset, Path(path).name, data_group=data_group)
         return dataset
 
@@ -1805,6 +1838,7 @@ class Project:
             dataset = load_as_dataset(str(path), data_group=data_group)
             # Keep the source file visible per channel (file → channel provenance).
             dataset.name = f'{channel.value}: {Path(path).name}'
+            dataset.source_files = [str(path)]
             channels[channel] = dataset
             if title_data_group is None:
                 title_data_group = data_group
@@ -1876,6 +1910,7 @@ class Project:
         for channel, label in channels.items():
             dataset = dataset_from_datagroup(data_group, data_key=f'R_{label}')
             dataset.name = f'{channel.value}: {label}'
+            dataset.source_files = [str(path)]
             channel_datasets[channel] = dataset
 
         return self._register_polarized_experiment(channel_datasets, model_index, str(path), data_group)
@@ -1928,6 +1963,8 @@ class Project:
             first_dataset = experiment[experiment.available_channels[0]]
             self._auto_set_background(first_dataset)
             self._apply_resolution_function(first_dataset, model)
+        for channel in experiment.available_channels:
+            self._settle_unmeasured_resolution(experiment[channel], model)
 
         self._experiments[new_index] = experiment
         self._with_experiments = True
@@ -1957,6 +1994,7 @@ class Project:
         """Load experiment for model at index."""
         data_group = load_measurement_file(str(path))
         experiment = load_as_dataset(str(path), data_group=data_group)
+        experiment.source_files = [str(path)]
 
         self._apply_experiment_metadata(path, experiment, f'Experiment {index}', data_group=data_group)
         self._bind_loaded_dataset(experiment, self.models[index], replacing=self._experiments.get(index))
@@ -2558,42 +2596,58 @@ class Project:
             Nothing is changed then.
         """
         plan = self.plan_model_removal(index)
-        if len(self._models) <= 1:
-            raise ValueError('Cannot remove the last model from the project')
-        if plan.experiments and experiments != 'remove':
-            if not isinstance(experiments, int) or experiments == index or not 0 <= experiments < len(self._models):
-                raise ValueError(
-                    f'Experiments {plan.experiments} use the model; pass experiments="remove" '
-                    'or the index of another model to bind them to.'
-                )
+        self._check_model_removal(index, plan, experiments)
 
         for parameter in plan.dependents:
             self._untie(parameter)
         removed = self._models[index]
-        self._links = [link for link in self._links if removed not in (link.follower, link.reference)]
-        self._contrasts = [pair for pair in self._contrasts if removed not in pair]
-        remap = {key: key for key in self._experiments}
-        if experiments == 'remove':
-            for key in reversed(plan.experiments):
-                step = self.remove_experiment(key)
-                remap = {old: step[new] for old, new in remap.items() if new in step}
-        elif plan.experiments:
-            for key in plan.experiments:
-                self._experiments[key].model = self._models[experiments]
+        self._forget_model_relations(removed)
+        remap = self._settle_experiments_of_removed_model(plan.experiments, experiments)
         self._keeping_inequality_paths(lambda: self._models.pop(index))
         self._calculator.discard_model(removed.unique_name)
         self._invalidate_fitter()
+        self._select_after_model_removal(index)
+        return ModelRemoval(plan.experiments, plan.dependents, plan.inequality_constraints, remap)
 
-        # Adjust current model index if necessary
+    def _check_model_removal(self, index: int, plan: 'ModelRemoval', experiments: Union[str, int, None]) -> None:
+        """Raise ValueError if :meth:`remove_model_at_index` cannot go ahead as asked."""
+        if len(self._models) <= 1:
+            raise ValueError('Cannot remove the last model from the project')
+        if not plan.experiments or experiments == 'remove':
+            return
+        if not isinstance(experiments, int) or experiments == index or not 0 <= experiments < len(self._models):
+            raise ValueError(
+                f'Experiments {plan.experiments} use the model; pass experiments="remove" '
+                'or the index of another model to bind them to.'
+            )
+
+    def _forget_model_relations(self, model: Model) -> None:
+        """Drop the link records and contrast pairs that involve `model`."""
+        self._links = [link for link in self._links if model not in (link.follower, link.reference)]
+        self._contrasts = [pair for pair in self._contrasts if model not in pair]
+
+    def _settle_experiments_of_removed_model(self, keys: list, experiments: Union[str, int, None]) -> dict:
+        """Remove the experiments `keys` (``experiments='remove'``) or rebind them to the
+        model at index `experiments`; return the old experiment keys mapped to the new ones."""
+        remap = {key: key for key in self._experiments}
+        if experiments == 'remove':
+            for key in reversed(keys):
+                step = self.remove_experiment(key)
+                remap = {old: step[new] for old, new in remap.items() if new in step}
+        else:
+            for key in keys:
+                self._experiments[key].model = self._models[experiments]
+        return remap
+
+    def _select_after_model_removal(self, index: int) -> None:
+        """Keep the current model index on a model after the one at `index` was removed,
+        and reset the assembly and layer selection."""
         if self._current_model_index >= len(self._models):
             self._current_model_index = len(self._models) - 1
         elif self._current_model_index > index:
             self._current_model_index -= 1
-
-        # Reset assembly and layer indices for the new current model
         self._current_assembly_index = 0
         self._current_layer_index = 0
-        return ModelRemoval(plan.experiments, plan.dependents, plan.inequality_constraints, remap)
 
     def move_model(self, index: int, new_index: int) -> None:
         """Move the model at `index` to `new_index`, keeping inequality constraints on their parameters."""
@@ -2856,6 +2910,7 @@ class Project:
         project_dict['experiments_model_indices'] = {}
         project_dict['experiments_names'] = {}
         project_dict['experiments_fit_scope'] = {}
+        project_dict['experiments_source_files'] = {}
 
         for key, experiment in self._experiments.items():
             if isinstance(experiment, PolarizedDataSet):
@@ -2903,6 +2958,11 @@ class Project:
         """Record the experiment's name, fit inclusion and model index."""
         project_dict['experiments_names'][key] = experiment.name
         project_dict['experiments_fit_scope'][key] = experiment.include_in_fit
+        if isinstance(experiment, PolarizedDataSet):
+            source_files = {channel.value: list(experiment[channel].source_files) for channel in experiment.available_channels}
+        else:
+            source_files = list(experiment.source_files)
+        project_dict['experiments_source_files'][key] = source_files
         model_index = self._model_index_for_experiment(experiment)
         if model_index is not None:
             project_dict['experiments_model_indices'][key] = model_index
@@ -2993,8 +3053,19 @@ class Project:
             else:
                 experiment = self._dataset_from_dict(name, raw, model)
             experiment.include_in_fit = project_dict.get('experiments_fit_scope', {}).get(key, True) is not False
+            self._restore_source_files(experiment, project_dict.get('experiments_source_files', {}).get(key))
             experiments[int(key)] = experiment
         return experiments
+
+    @staticmethod
+    def _restore_source_files(experiment, saved) -> None:
+        """Restore the files an experiment was loaded from; files saved before they were recorded have none."""
+        if isinstance(experiment, PolarizedDataSet):
+            saved = saved if isinstance(saved, dict) else {}
+            for channel in experiment.available_channels:
+                experiment[channel].source_files = [str(path) for path in saved.get(channel.value, [])]
+        elif isinstance(saved, list):
+            experiment.source_files = [str(path) for path in saved]
 
     def _dataset_from_dict(self, name: str, raw: list, model: Optional[Model]) -> DataSet1D:
         """Reconstruct an unpolarized experiment serialized by `_as_dict_add_experiments`."""
@@ -3253,3 +3324,23 @@ def _fix_if_free(parameter: Parameter) -> None:
     """Fix an independent parameter that is free; dependent ones never fit."""
     if parameter.independent and not parameter.fixed:
         parameter.fixed = True
+
+
+def _layers(models: Iterable[Model]) -> Iterator[Any]:
+    """Every layer of every assembly of `models`, in order (a shared layer once per use)."""
+    for model in models:
+        for assembly in model.sample:
+            yield from assembly.layers
+
+
+def _is_magnetic(material: Any) -> bool:
+    return getattr(material, 'magnetic_moment', None) is not None
+
+
+def _fix_unreferenced_magnetic_inputs(material: Any, referenced: set[int]) -> None:
+    """Fix a magnetic material's moment, and its density when its nuclear SLD is
+    decoupled, unless a constraint uses them (`referenced` holds parameter ids)."""
+    if id(material.magnetic_moment) not in referenced:
+        _fix_if_free(material.magnetic_moment)
+    if not material.sld_coupled and id(material.density) not in referenced:
+        _fix_if_free(material.density)

@@ -532,6 +532,54 @@ class TestStackShapes:
         assert sample[-1].name == 'Subphase'
         assert sample[-1].layers[0].name == 'B'
 
+    @staticmethod
+    def _gradient_model(stack):
+        layers = {'Ni': _orso_layer(thickness=Value(1.0, 'nm'), sld=9.4e-6)}
+        gradient = {
+            'sub_stack_class': 'FunctionTwoElements',
+            'material1': 'Ni',
+            'material2': 'Si',
+            'function': 'x',
+            'thickness': 5.0,
+        }
+        return _orso_sample_model(stack, layers, sub_stacks={'grad': gradient})
+
+    def test_function_block_becomes_mixture_slices(self, tmp_path):
+        # FunctionTwoElements used to raise AttributeError ('sequence').
+        model = self._gradient_model('air | Ni | grad | Si')
+
+        sample = _sample_from(_write_ort(tmp_path / 'gradient.ort', model))
+
+        assert [assembly.name for assembly in sample] == ['Superphase', 'Loaded layer', 'grad', 'Subphase']
+        slices = sample[2].layers
+        assert [layer.name for layer in slices] == [f'grad slice {i}' for i in range(1, 6)]
+        # 5 nm sliced at the default 1 nm resolution; fraction of Si at each slice centre.
+        assert [layer.thickness.value for layer in slices] == pytest.approx([10.0] * 5)
+        fractions = [layer.material.fraction.value for layer in slices]
+        assert fractions == pytest.approx([0.1, 0.3, 0.5, 0.7, 0.9])
+        assert all(layer.material.fraction.fixed for layer in slices)
+        assert [float(layer.material.sld) for layer in slices] == pytest.approx([9.4 * (1 - f) + 2.07 * f for f in fractions])
+        # Every slice mixes the materials of the Ni layer and the substrate, so
+        # editing either moves the whole gradient.
+        assert all(layer.material.material_a is sample[1].layers[0].material for layer in slices)
+        assert all(layer.material.material_b is sample[-1].layers[0].material for layer in slices)
+
+    def test_function_block_volume_fractions_mix_the_end_materials(self, tmp_path):
+        from easyreflectometry.sample import volume_fraction_profile
+
+        sample = _sample_from(_write_ort(tmp_path / 'gradient.ort', self._gradient_model('air | Ni | grad | Si')))
+
+        profile = volume_fraction_profile(sample, z=np.array([10.0 + 5.0 + 10.0 * i for i in range(5)]))
+        phi = {profile.labels[key]: values for key, values in profile.fractions.items()}
+        # the slices add no components of their own: at each slice centre, Si is the slice's fraction
+        assert phi['Si'] == pytest.approx([0.1, 0.3, 0.5, 0.7, 0.9], abs=0.05)
+        assert profile.total == pytest.approx(1.0, abs=1e-12)
+
+    def test_function_block_as_ambient_or_substrate_raises(self, tmp_path):
+        model = self._gradient_model('grad | Si')
+        with pytest.raises(ValueError, match='first ORSO stack item is a FunctionTwoElements block'):
+            _sample_from(_write_ort(tmp_path / 'gradient_first.ort', model))
+
     def test_unresolvable_stack_raises(self, tmp_path):
         model = _orso_sample_model('')
         with pytest.raises(ValueError, match='Could not resolve ORSO layers'):

@@ -207,10 +207,11 @@ class TestBoundStarts:
         dataset.model = project.models[0]
         return project, dataset
 
-    def test_leastsq_warns_on_a_parameter_starting_on_a_bound(self):
+    def test_leastsq_moves_a_parameter_starting_on_a_bound_inside_and_warns(self):
         project, dataset = self._project(0.5)
         with pytest.warns(UserWarning, match='start on a bound'):
             project.prepare_fit([dataset])
+        assert project.models[0].scale.value == pytest.approx(0.5 + 1e-4)
 
     @pytest.mark.parametrize(
         ('value', 'minimizer'),

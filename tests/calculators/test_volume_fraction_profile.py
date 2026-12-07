@@ -62,7 +62,7 @@ class TestAgainstCalculators:
         assert_allclose(real, sld_ref, atol=1e-9)
 
         # the imaginary part against an independent smear of the per-slab iSLDs
-        slabs, labels = _resolve_slabs(model.sample)
+        slabs, labels, _ = _resolve_slabs(model.sample)
         name_of = {key: label for key, label in labels.items()}
         slab_isld = [sum(materials[name_of[key]].isld.value * f for key, f in slab.composition.items()) for slab in slabs]
         thickness = np.array([slab.thickness for slab in slabs])
@@ -86,3 +86,23 @@ class TestAgainstCalculators:
         assert np.array_equal(profiles['refnx'].z, profiles['refl1d'].z)
         for key in profiles['refnx'].fractions:
             assert_allclose(profiles['refnx'].fractions[key], profiles['refl1d'].fractions[key])
+
+    # The 30 Å back roughness of a 100 Å layer dips Ni slightly below zero; that is not under test here.
+    @pytest.mark.filterwarnings('ignore::easyreflectometry.sample.VolumeFractionWarning')
+    def test_reconstructs_refl1d_sld_profile_on_its_own_grid(self):
+        # Unequal outer roughness: refl1d's z = 0 must be the superphase / film interface too.
+        air, ni, si = Material(0.0, 0.0, 'Air'), Material(9.4, 0.0, 'Ni'), Material(2.07, 0.0, 'Si')
+        sample = Sample(
+            Multilayer([Layer(air, 0, 0, name='air')]),
+            Multilayer([Layer(ni, 100, 2, name='ni')]),
+            Multilayer([Layer(si, 0, 30, name='si')]),
+        )
+        model = Model(sample=sample)
+        interface = CalculatorFactory()
+        interface.switch('refl1d')
+        model.interface = interface
+        z_ref, sld_ref = interface().sld_profile(model.unique_name)
+
+        profile = volume_fraction_profile(model.sample, z=np.asarray(z_ref))
+        real, _ = _reconstructed_sld(profile, {'Air': air, 'Ni': ni, 'Si': si})
+        assert_allclose(real, sld_ref, atol=1e-9)

@@ -327,6 +327,7 @@ def merge_datasets(
     merged.orso_header = getattr(first, 'orso_header', None)
     if any_resolution:
         merged.resolution_function = Pointwise(q_data_points=[merged.x, merged.y, merged.xe])
+    merged.source_files = list(dict.fromkeys(path for dataset in datasets for path in getattr(dataset, 'source_files', [])))
     return merged
 
 

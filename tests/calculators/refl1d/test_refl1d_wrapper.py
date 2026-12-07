@@ -155,6 +155,29 @@ class TestSampleBuild:
         assert sld[0] == pytest.approx(0.0)
         assert sld[-1] == pytest.approx(2.047)
 
+    def test_profile_depth_is_measured_from_the_top_interface(self):
+        # Very different outer roughnesses give refl1d margins of different
+        # widths; reversing only the values used to shift the profile by their
+        # difference (here about 80 A).
+        sample = Sample(
+            Multilayer(Layer(Material(0.0, 0.0, 'Vacuum'), 0.0, 0.0, 'Superphase'), 'Fronting'),
+            Multilayer(Layer(Material(4.0, 0.0, 'Film'), 100.0, 2.0, 'Film', magnetism=LayerMagnetism(rho_m=1.0)), 'Film'),
+            Multilayer(Layer(Material(2.047, 0.0, 'Si'), 0.0, 30.0, 'Subphase'), 'Backing'),
+        )
+        model = Model(sample, 1.0, 0.0, name='Model')
+        wrapper = wrapper_for(model, magnetism=True)
+
+        z, sld = wrapper.sld_profile(model.unique_name)
+        z_magnetic, _, rho_m, _ = wrapper.magnetic_sld_profile(model.unique_name)
+
+        assert np.all(np.diff(z) > 0)
+        top = z < 50
+        assert np.interp(2.0, sld[top], z[top]) == pytest.approx(0.0, abs=0.1)
+        bottom = z > 50
+        assert np.interp(-(4.0 + 2.047) / 2, -sld[bottom], z[bottom]) == pytest.approx(100.0, abs=0.5)
+        assert_allclose(z_magnetic, z)
+        assert np.interp(0.5, rho_m[top], z[top]) == pytest.approx(0.0, abs=0.1)
+
 
 class TestPolarized:
     def test_calculate_polarized_shape(self):

@@ -47,9 +47,11 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass
+from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Iterator
 from typing import Mapping
+from typing import NamedTuple
 from typing import Optional
 from typing import Sequence
 
@@ -68,6 +70,7 @@ if TYPE_CHECKING:
 __all__ = [
     'DEFAULT_POINTS',
     'NEGATIVE_FRACTION_TOLERANCE',
+    'VolumeFractionExcursion',
     'VolumeFractionProfile',
     'VolumeFractionWarning',
     'volume_fraction_profile',
@@ -75,7 +78,8 @@ __all__ = [
 
 #: Number of depth points of the default grid (the refnx convention).
 DEFAULT_POINTS = 500
-#: A fraction below ``-NEGATIVE_FRACTION_TOLERANCE`` triggers a :class:`VolumeFractionWarning`.
+#: A fraction below ``-NEGATIVE_FRACTION_TOLERANCE`` (or above ``1 + NEGATIVE_FRACTION_TOLERANCE``)
+#: is an excursion and triggers a :class:`VolumeFractionWarning`.
 NEGATIVE_FRACTION_TOLERANCE = 1e-6
 # A gradient sub-layer must carry the i/N blend of the end materials to this precision.
 _GRADIENT_RELATIVE_TOLERANCE = 1e-9
@@ -92,6 +96,17 @@ class VolumeFractionWarning(UserWarning):
     sides of a thin layer is very different. The values are reported
     unchanged: the slab model, not the plot, is inadmissible there.
     """
+
+
+class VolumeFractionExcursion(NamedTuple):
+    """A component whose fraction leaves ``[0, 1]``: its extremes and where they are."""
+
+    key: str
+    label: str
+    phi_min: float
+    z_min: float
+    phi_max: float
+    z_max: float
 
 
 @dataclass(frozen=True)
@@ -123,11 +138,16 @@ class VolumeFractionProfile:
         group), in order of first appearance from the front of the sample.
     labels : dict
         Component key -> display label, unique within the profile.
+    materials : dict
+        Component key -> the material it stands for (the first of a merged
+        group), e.g. to colour a trace by material. ``None`` for a group made
+        by :meth:`grouped`.
     """
 
     z: np.ndarray
     fractions: dict
     labels: dict
+    materials: dict = field(default_factory=dict)
 
     @property
     def components(self) -> list:
@@ -140,6 +160,37 @@ class VolumeFractionProfile:
         if not self.fractions:
             return np.zeros_like(self.z)
         return np.sum(np.array(list(self.fractions.values())), axis=0)
+
+    def excursions(self, tol: float = NEGATIVE_FRACTION_TOLERANCE) -> list:
+        """The components whose fraction leaves ``[-tol, 1 + tol]`` somewhere on the grid.
+
+        Parameters
+        ----------
+        tol : float, optional
+            Tolerance on either side of ``[0, 1]``. By default,
+            :data:`NEGATIVE_FRACTION_TOLERANCE`.
+
+        Returns
+        -------
+        list[VolumeFractionExcursion]
+            One entry per such component, front to back, with its lowest and
+            highest fraction and their depths. Empty for an admissible profile.
+        """
+        found = []
+        for key, values in self.fractions.items():
+            low, high = int(np.argmin(values)), int(np.argmax(values))
+            if values[low] < -tol or values[high] > 1.0 + tol:
+                found.append(
+                    VolumeFractionExcursion(
+                        key=key,
+                        label=self.labels[key],
+                        phi_min=float(values[low]),
+                        z_min=float(self.z[low]),
+                        phi_max=float(values[high]),
+                        z_max=float(self.z[high]),
+                    )
+                )
+        return found
 
     def grouped(self, groups: Mapping[str, Sequence[str]]) -> 'VolumeFractionProfile':
         """Merge components into named groups for presentation.
@@ -169,6 +220,7 @@ class VolumeFractionProfile:
         used: dict = {}
         fractions: dict = {}
         labels: dict = {}
+        materials: dict = {}
         for group_label, members in groups.items():
             keys = []
             for member in members:
@@ -189,6 +241,7 @@ class VolumeFractionProfile:
                 raise ValueError(f'Group {group_label!r} has no members.')
             fractions[group_label] = np.sum(np.array([self.fractions[key] for key in keys]), axis=0)
             labels[group_label] = group_label
+            materials[group_label] = None
         for key, values in self.fractions.items():
             if key in used:
                 continue
@@ -200,7 +253,8 @@ class VolumeFractionProfile:
                 )
             fractions[key] = values.copy()
             labels[key] = label
-        return VolumeFractionProfile(z=self.z.copy(), fractions=fractions, labels=labels)
+            materials[key] = self.materials.get(key)
+        return VolumeFractionProfile(z=self.z.copy(), fractions=fractions, labels=labels, materials=materials)
 
 
 def volume_fraction_profile(
@@ -251,12 +305,13 @@ def volume_fraction_profile(
     Warns
     -----
     VolumeFractionWarning
-        A fraction dips below ``-NEGATIVE_FRACTION_TOLERANCE`` somewhere on the
-        grid (strongly unequal roughness around a thin layer).
+        A fraction leaves ``[0, 1]`` by more than ``NEGATIVE_FRACTION_TOLERANCE``
+        somewhere on the grid (strongly unequal roughness around a thin layer);
+        see :meth:`VolumeFractionProfile.excursions`.
     """
     if z is not None and max_delta_z is not None:
         raise ValueError('Give either z or max_delta_z, not both.')
-    slabs, labels = _resolve_slabs(sample, merge_equivalent=merge_equivalent)
+    slabs, labels, materials = _resolve_slabs(sample, merge_equivalent=merge_equivalent)
     grid = _default_grid(slabs, max_delta_z) if z is None else _validated_grid(z)
 
     thickness = np.array([slab.thickness for slab in slabs], dtype=float)
@@ -266,8 +321,9 @@ def volume_fraction_profile(
     for key in labels:
         values = np.array([slab.composition.get(key, 0.0) for slab in slabs], dtype=float)
         fractions[key] = _smear(grid, interfaces, sigmas, values)
-    _warn_if_inadmissible(grid, fractions, labels)
-    return VolumeFractionProfile(z=grid, fractions=fractions, labels=labels)
+    profile = VolumeFractionProfile(z=grid, fractions=fractions, labels=labels, materials=materials)
+    _warn_if_inadmissible(profile)
+    return profile
 
 
 # ----- composition --------------------------------------------------------
@@ -297,6 +353,7 @@ class _ComponentRegistry:
         self._key_by_equivalence: dict = {}
         self._label_counts: dict = {}
         self.labels: dict = {}
+        self.materials: dict = {}
 
     def key_for(self, material: 'Material') -> str:
         identity = material.unique_name
@@ -314,6 +371,7 @@ class _ComponentRegistry:
         self._key_by_identity[identity] = key
         if key == identity:
             self.labels[key] = self._unique_label(material.name)
+            self.materials[key] = material
         return key
 
     def _unique_label(self, name: str) -> str:
@@ -374,7 +432,7 @@ def _gradient_entries(assembly: GradientLayer) -> Iterator:
 
 
 def _resolve_slabs(sample: 'Sample', merge_equivalent: bool = True) -> tuple:
-    """Flatten ``sample`` into ``(slabs, labels)``.
+    """Flatten ``sample`` into ``(slabs, labels, materials)``.
 
     The first and last slabs are the superphase and subphase of the *expanded*
     list; their thickness is forced to zero as the calculators do.
@@ -397,7 +455,7 @@ def _resolve_slabs(sample: 'Sample', merge_equivalent: bool = True) -> tuple:
     for index in (0, -1):
         bounding = slabs[index]
         slabs[index] = _Slab(thickness=0.0, roughness=bounding.roughness, composition=bounding.composition, name=bounding.name)
-    return slabs, registry.labels
+    return slabs, registry.labels, registry.materials
 
 
 def _check_finite(layer: 'Layer', thickness: float, roughness: float, composition: dict) -> None:
@@ -452,15 +510,16 @@ def _smear(z: np.ndarray, interfaces: np.ndarray, sigmas: np.ndarray, values: np
     return profile
 
 
-def _warn_if_inadmissible(z: np.ndarray, fractions: dict, labels: dict) -> None:
+def _warn_if_inadmissible(profile: VolumeFractionProfile) -> None:
     offenders = []
-    for key, values in fractions.items():
-        index = int(np.argmin(values))
-        if values[index] < -NEGATIVE_FRACTION_TOLERANCE:
-            offenders.append(f'{labels[key]!r} reaches {values[index]:.3g} at z = {z[index]:.2f} Å')
+    for excursion in profile.excursions():
+        if excursion.phi_min < -NEGATIVE_FRACTION_TOLERANCE:
+            offenders.append(f'{excursion.label!r} reaches {excursion.phi_min:.3g} at z = {excursion.z_min:.2f} Å')
+        if excursion.phi_max > 1.0 + NEGATIVE_FRACTION_TOLERANCE:
+            offenders.append(f'{excursion.label!r} reaches {excursion.phi_max:.3g} at z = {excursion.z_max:.2f} Å')
     if offenders:
         warnings.warn(
-            'Volume fraction below zero: ' + '; '.join(offenders) + '. This happens when the roughness on the '
+            'Volume fraction outside [0, 1]: ' + '; '.join(offenders) + '. This happens when the roughness on the '
             'two sides of a thin layer is very different, so the slab model is not physically admissible there. '
             'The values are reported unchanged; a grid check cannot certify every depth in between.',
             VolumeFractionWarning,

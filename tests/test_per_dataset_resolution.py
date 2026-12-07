@@ -1164,3 +1164,76 @@ class TestProjectResolution:
             if np.any(np.isclose(appended_q, q)):
                 candidates.append(0.03 * q)
             assert any(np.isclose(width, candidate) for candidate in candidates)
+
+
+class TestUnmeasuredDatasetOnAMeasuredModel:
+    """A dataset without sQz never borrows another dataset's measured resolution."""
+
+    @staticmethod
+    def _bare_file(tmp_path, name='bare'):
+        q = np.linspace(0.01, 0.3, 30)
+        r = np.exp(-30 * q)
+        path = tmp_path / f'{name}.txt'
+        np.savetxt(path, np.column_stack([q, r, 0.05 * r]))
+        return path
+
+    @staticmethod
+    def _measured_file(tmp_path, relative_sigma=0.08):
+        q = np.linspace(0.01, 0.3, 30)
+        r = np.exp(-30 * q)
+        path = tmp_path / 'measured.txt'
+        _write_four_column_file(path, q, r, 0.05 * r, relative_sigma * q)
+        return path
+
+    def test_bare_file_after_a_measured_one_gets_five_percent(self, tmp_path):
+        project = Project()
+        project.default_model()
+        project.load_new_experiment(self._measured_file(tmp_path))
+
+        project.load_new_experiment(self._bare_file(tmp_path))
+
+        bare = project.experiments[1]
+        assert isinstance(project.models[0].resolution_function, Pointwise)
+        assert isinstance(bare.resolution_function, PercentageFwhm)
+        assert bare.resolution_function.constant == pytest.approx(5.0)
+        # The curve is the 5 % one, not one smeared with the measured widths.
+        wrapper = project._calculator()._wrapper
+        uid = project.models[0].unique_name
+        five_percent = wrapper.calculate(bare.x, uid, resolution_function=PercentageFwhm(5.0))
+        measured = wrapper.calculate(bare.x, uid, resolution_function=project.models[0].resolution_function)
+        actual = project.model_data_for_experiment_at_index(1).y
+        assert_allclose(actual, five_percent, rtol=1e-12)
+        assert not np.allclose(actual, measured, rtol=1e-3)
+
+    def test_bare_file_on_a_percentage_model_follows_the_model(self, tmp_path):
+        project = Project()
+        project.default_model()
+        project.load_new_experiment(self._bare_file(tmp_path, 'first'))
+        project.models[0].resolution_function = PercentageFwhm(3.0)
+
+        project.load_new_experiment(self._bare_file(tmp_path, 'second'))
+
+        assert project.experiments[1].resolution_function is None
+
+    def test_rebinding_a_bare_experiment_to_a_measured_model(self, tmp_path):
+        project = Project()
+        project.models = ModelCollection(_film_model('measured'), _film_model('bare'))
+        project.load_experiment_for_model_at_index(self._measured_file(tmp_path), 0)
+        project.load_experiment_for_model_at_index(self._bare_file(tmp_path), 1)
+        assert project.experiments[1].resolution_function is None
+
+        project.set_model_for_experiment(1, 0)
+
+        assert isinstance(project.experiments[1].resolution_function, PercentageFwhm)
+        assert project.experiments[1].resolution_function.constant == pytest.approx(5.0)
+
+    def test_bare_polarized_channel_next_to_a_measured_one(self, tmp_path):
+        project = Project()
+        project.default_model()
+
+        project.load_polarized_experiment({'pp': self._measured_file(tmp_path), 'mm': self._bare_file(tmp_path)})
+
+        experiment = project.experiments[0]
+        assert project.models[0].resolution_function is experiment['pp'].resolution_function
+        assert isinstance(experiment['mm'].resolution_function, PercentageFwhm)
+        assert experiment['mm'].resolution_function.constant == pytest.approx(5.0)

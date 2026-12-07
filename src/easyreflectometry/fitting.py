@@ -38,6 +38,11 @@ from easyreflectometry.model import ResolutionFunction
 
 _EPS = 1e-30
 
+#: How far inside its range (as a fraction of it) LMFit ``leastsq`` starts a
+#: free parameter that sits on one of its bounds; see
+#: :meth:`MultiFitter._move_bound_starts_inside`.
+LEASTSQ_BOUND_OFFSET = 1e-4
+
 
 class _ConstrainedEasyScienceMultiFitter(EasyScienceMultiFitter):
     """EasyScience ``MultiFitter`` whose raw ``fit`` honours inequality constraints.
@@ -842,7 +847,9 @@ class MultiFitter:
         :meth:`fit_single_data_set_1d`, :meth:`fit_polarized`,
         :meth:`mcmc_sample` and an application's worker all run what it returns.
         Preparing never changes this fitter, so preparing again (with another
-        objective, say) starts from the measured data each time.
+        objective, say) starts from the measured data each time. It changes
+        parameters in one case only: for LMFit ``leastsq``, a free parameter
+        starting on a bound is moved just inside it (reported as a warning).
 
         Parameters
         ----------
@@ -908,7 +915,7 @@ class MultiFitter:
         roots = _free_roots(models)
         core_fitter = self._core_fitter_for(models, fit_funcs, settings, roots)
         self._check_fit_preconditions(core_fitter)
-        self._warn_on_bound_starts(core_fitter)
+        self._move_bound_starts_inside(core_fitter)
         return PreparedFit(
             settings=settings,
             objective=obj,
@@ -973,29 +980,47 @@ class MultiFitter:
             )
 
     @staticmethod
-    def _warn_on_bound_starts(core_fitter) -> None:
-        """Warn when lmfit's ``leastsq`` would start a free parameter on one of its bounds.
+    def _move_bound_starts_inside(core_fitter) -> None:
+        """Start lmfit ``leastsq`` parameters that sit on a bound just inside it.
 
-        ``leastsq`` maps bounded parameters through a sine transform whose
-        derivative vanishes at the bound, so such a parameter can stay where it
-        started and the fit stall. A previous fit that ended on a bound leaves
-        exactly this state behind.
+        ``leastsq`` maps a bounded parameter through a transform whose
+        derivative vanishes at the bound (a sine between two bounds, a square
+        root beside one), so a parameter starting there is not moved and the
+        fit can stall with the rest far from the minimum. A previous fit that
+        ended on a bound leaves exactly this state behind, so refitting can end
+        worse than the answer just found. Starting
+        :data:`LEASTSQ_BOUND_OFFSET` of the range inside is enough (see
+        ``tests/integration/convergence/reference.md``); the move is reported.
+        A parameter with a bound on one side only has no range to scale the
+        move by: it is reported, not moved.
         """
         enum = getattr(getattr(core_fitter, 'minimizer', None), 'enum', None)
         if not isinstance(enum, Minimizers) or (enum.package, enum.method) != ('lm', 'leastsq'):
             return
-        on_bound = []
+        moved, on_bound = [], []
         for parameter in {id(p): p for p in core_fitter.fit_object.get_free_parameters()}.values():
             span = parameter.max - parameter.min
             tolerance = 1e-6 * span if np.isfinite(span) else 0.0
-            if any(
-                np.isfinite(bound) and abs(parameter.value - bound) <= tolerance for bound in (parameter.min, parameter.max)
-            ):
+            at_min = np.isfinite(parameter.min) and parameter.value - parameter.min <= tolerance
+            at_max = np.isfinite(parameter.max) and parameter.max - parameter.value <= tolerance
+            if not (at_min or at_max):
+                continue
+            if np.isfinite(span) and span > 0:
+                step = LEASTSQ_BOUND_OFFSET * span
+                parameter.value = parameter.min + step if at_min else parameter.max - step
+                moved.append(f"'{parameter.display_name}'")
+            else:
                 on_bound.append(f"'{parameter.display_name}'")
+        if moved:
+            warnings.warn(
+                f'{", ".join(moved)} start on a bound, where LMFit leastsq cannot move them; they start '
+                f'{LEASTSQ_BOUND_OFFSET:g} of their range inside it.',
+                UserWarning,
+            )
         if on_bound:
             warnings.warn(
                 f'{", ".join(on_bound)} start on a bound. LMFit leastsq may not move such a parameter; '
-                'move it inside its range or use LMFit_scipy_least_squares or a BUMPS minimizer.',
+                'move it away from its bound or use LMFit_scipy_least_squares or a BUMPS minimizer.',
                 UserWarning,
             )
 
