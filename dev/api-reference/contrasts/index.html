@@ -2803,17 +2803,17 @@ wraps both (<code>add_contrast</code>, <code>plan_link</code>/<code>apply_link</
 
               <details class="mkdocstrings-source">
                 <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">228</span>
-<span class="normal">229</span>
-<span class="normal">230</span>
-<span class="normal">231</span>
-<span class="normal">232</span>
-<span class="normal">233</span>
-<span class="normal">234</span>
-<span class="normal">235</span>
-<span class="normal">236</span>
-<span class="normal">237</span>
-<span class="normal">238</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nd">@dataclass</span>
+                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">246</span>
+<span class="normal">247</span>
+<span class="normal">248</span>
+<span class="normal">249</span>
+<span class="normal">250</span>
+<span class="normal">251</span>
+<span class="normal">252</span>
+<span class="normal">253</span>
+<span class="normal">254</span>
+<span class="normal">255</span>
+<span class="normal">256</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nd">@dataclass</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">LinkPlan</span><span class="p">:</span>
     <span class="n">follower</span><span class="p">:</span> <span class="n">Model</span>
     <span class="n">reference</span><span class="p">:</span> <span class="n">Model</span>
@@ -2860,11 +2860,11 @@ the parameters changed, or the row is already tied, shared with another model, .
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">234</span>
-<span class="normal">235</span>
-<span class="normal">236</span>
-<span class="normal">237</span>
-<span class="normal">238</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">outdated</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">current</span><span class="p">:</span> <span class="s1">'LinkPlan'</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">252</span>
+<span class="normal">253</span>
+<span class="normal">254</span>
+<span class="normal">255</span>
+<span class="normal">256</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">outdated</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">current</span><span class="p">:</span> <span class="s1">'LinkPlan'</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
 <span class="w">    </span><span class="sd">"""Paths of the rows to tie that `current` (the same link, planned now) no longer allows:</span>
 <span class="sd">    the parameters changed, or the row is already tied, shared with another model, ..."""</span>
     <span class="n">rows</span> <span class="o">=</span> <span class="p">{</span><span class="n">row</span><span class="o">.</span><span class="n">path</span><span class="p">:</span> <span class="n">row</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">current</span><span class="o">.</span><span class="n">rows</span><span class="p">}</span>
@@ -2918,21 +2918,21 @@ the parameters changed, or the row is already tied, shared with another model, .
 
               <details class="mkdocstrings-source">
                 <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">211</span>
-<span class="normal">212</span>
-<span class="normal">213</span>
-<span class="normal">214</span>
-<span class="normal">215</span>
-<span class="normal">216</span>
-<span class="normal">217</span>
-<span class="normal">218</span>
-<span class="normal">219</span>
-<span class="normal">220</span>
-<span class="normal">221</span>
-<span class="normal">222</span>
-<span class="normal">223</span>
-<span class="normal">224</span>
-<span class="normal">225</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nd">@dataclass</span>
+                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">229</span>
+<span class="normal">230</span>
+<span class="normal">231</span>
+<span class="normal">232</span>
+<span class="normal">233</span>
+<span class="normal">234</span>
+<span class="normal">235</span>
+<span class="normal">236</span>
+<span class="normal">237</span>
+<span class="normal">238</span>
+<span class="normal">239</span>
+<span class="normal">240</span>
+<span class="normal">241</span>
+<span class="normal">242</span>
+<span class="normal">243</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nd">@dataclass</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">LinkRow</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""One pair of corresponding parameters of two models and what linking does with it.</span>
 
@@ -3004,14 +3004,14 @@ the parameters changed, or the row is already tied, shared with another model, .
 
               <details class="mkdocstrings-source">
                 <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">250</span>
-<span class="normal">251</span>
-<span class="normal">252</span>
-<span class="normal">253</span>
-<span class="normal">254</span>
-<span class="normal">255</span>
-<span class="normal">256</span>
-<span class="normal">257</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nd">@dataclass</span>
+                <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">268</span>
+<span class="normal">269</span>
+<span class="normal">270</span>
+<span class="normal">271</span>
+<span class="normal">272</span>
+<span class="normal">273</span>
+<span class="normal">274</span>
+<span class="normal">275</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="nd">@dataclass</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">LinkRecord</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""The equalities one :meth:`Project.apply_link` made, so they can be undone together."""</span>
 
@@ -3167,53 +3167,7 @@ Scale, background and resolution are copied by value and stay independent.</p>
 <span class="normal">103</span>
 <span class="normal">104</span>
 <span class="normal">105</span>
-<span class="normal">106</span>
-<span class="normal">107</span>
-<span class="normal">108</span>
-<span class="normal">109</span>
-<span class="normal">110</span>
-<span class="normal">111</span>
-<span class="normal">112</span>
-<span class="normal">113</span>
-<span class="normal">114</span>
-<span class="normal">115</span>
-<span class="normal">116</span>
-<span class="normal">117</span>
-<span class="normal">118</span>
-<span class="normal">119</span>
-<span class="normal">120</span>
-<span class="normal">121</span>
-<span class="normal">122</span>
-<span class="normal">123</span>
-<span class="normal">124</span>
-<span class="normal">125</span>
-<span class="normal">126</span>
-<span class="normal">127</span>
-<span class="normal">128</span>
-<span class="normal">129</span>
-<span class="normal">130</span>
-<span class="normal">131</span>
-<span class="normal">132</span>
-<span class="normal">133</span>
-<span class="normal">134</span>
-<span class="normal">135</span>
-<span class="normal">136</span>
-<span class="normal">137</span>
-<span class="normal">138</span>
-<span class="normal">139</span>
-<span class="normal">140</span>
-<span class="normal">141</span>
-<span class="normal">142</span>
-<span class="normal">143</span>
-<span class="normal">144</span>
-<span class="normal">145</span>
-<span class="normal">146</span>
-<span class="normal">147</span>
-<span class="normal">148</span>
-<span class="normal">149</span>
-<span class="normal">150</span>
-<span class="normal">151</span>
-<span class="normal">152</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">derive_contrast</span><span class="p">(</span>
+<span class="normal">106</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">derive_contrast</span><span class="p">(</span>
     <span class="n">reference</span><span class="p">:</span> <span class="n">Model</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
     <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
@@ -3237,57 +3191,11 @@ Scale, background and resolution are copied by value and stay independent.</p>
 <span class="sd">        :class:`LayerAreaPerMolecule` nor a :class:`MaterialDensity`.</span>
 <span class="sd">    """</span>
     <span class="n">substitutions</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">substitutions</span> <span class="ow">or</span> <span class="p">[])</span>
+    <span class="n">_validate_substitutions</span><span class="p">(</span><span class="n">reference</span><span class="p">,</span> <span class="n">substitutions</span><span class="p">)</span>
     <span class="n">swaps</span> <span class="o">=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">old</span><span class="p">):</span> <span class="n">item</span><span class="o">.</span><span class="n">new</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">substitutions</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">ReplaceMaterial</span><span class="p">)}</span>
-    <span class="n">formulas</span> <span class="o">=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">target</span><span class="p">):</span> <span class="n">item</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">substitutions</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">ReplaceFormula</span><span class="p">)}</span>
-    <span class="n">targets</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">swaps</span><span class="p">)</span> <span class="o">|</span> <span class="nb">set</span><span class="p">(</span><span class="n">formulas</span><span class="p">)</span>
-    <span class="c1"># What may be substituted is decided once, in substitution_candidates: a material a</span>
-    <span class="c1"># LayerAreaPerMolecule builds for itself is rebuilt from the formula, so replacing it</span>
-    <span class="c1"># would do nothing.</span>
-    <span class="n">materials</span><span class="p">,</span> <span class="n">formula_targets</span> <span class="o">=</span> <span class="n">substitution_candidates</span><span class="p">(</span><span class="n">reference</span><span class="p">)</span>
-    <span class="n">replaceable</span> <span class="o">=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">material</span><span class="p">)</span> <span class="k">for</span> <span class="n">material</span> <span class="ow">in</span> <span class="n">materials</span><span class="p">}</span>
-    <span class="n">reformulable</span> <span class="o">=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">target</span><span class="p">)</span> <span class="k">for</span> <span class="n">target</span> <span class="ow">in</span> <span class="n">formula_targets</span><span class="p">}</span>
-    <span class="n">in_reference</span> <span class="o">=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span> <span class="k">for</span> <span class="n">obj</span> <span class="ow">in</span> <span class="n">_objects</span><span class="p">(</span><span class="n">reference</span><span class="o">.</span><span class="n">sample</span><span class="p">)}</span>
-    <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">substitutions</span><span class="p">:</span>
-        <span class="n">target</span> <span class="o">=</span> <span class="n">item</span><span class="o">.</span><span class="n">old</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">ReplaceMaterial</span><span class="p">)</span> <span class="k">else</span> <span class="n">item</span><span class="o">.</span><span class="n">target</span>
-        <span class="k">if</span> <span class="nb">id</span><span class="p">(</span><span class="n">target</span><span class="p">)</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">in_reference</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="n">UnsupportedSubstitution</span><span class="p">(</span><span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="nb">getattr</span><span class="p">(</span><span class="n">target</span><span class="p">,</span><span class="w"> </span><span class="s1">'name'</span><span class="p">,</span><span class="w"> </span><span class="n">target</span><span class="p">)</span><span class="si">}</span><span class="s2">' is not part of '</span><span class="si">{</span><span class="n">reference</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">'."</span><span class="p">)</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">ReplaceMaterial</span><span class="p">):</span>
-            <span class="k">if</span> <span class="nb">id</span><span class="p">(</span><span class="n">target</span><span class="p">)</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">replaceable</span><span class="p">:</span>
-                <span class="k">raise</span> <span class="n">UnsupportedSubstitution</span><span class="p">(</span>
-                    <span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="n">target</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">' is built by a layer from its chemical formula; use ReplaceFormula on that layer."</span>
-                <span class="p">)</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">if</span> <span class="nb">id</span><span class="p">(</span><span class="n">target</span><span class="p">)</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">reformulable</span><span class="p">:</span>
-                <span class="k">raise</span> <span class="n">UnsupportedSubstitution</span><span class="p">(</span><span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="n">target</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">' has no chemical formula to replace."</span><span class="p">)</span>
-            <span class="n">_check_formula</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">formula</span><span class="p">)</span>
-
-    <span class="n">assemblies</span> <span class="o">=</span> <span class="p">[]</span>
-    <span class="k">for</span> <span class="n">assembly</span> <span class="ow">in</span> <span class="n">reference</span><span class="o">.</span><span class="n">sample</span><span class="p">:</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="nb">any</span><span class="p">(</span><span class="nb">id</span><span class="p">(</span><span class="n">obj</span><span class="p">)</span> <span class="ow">in</span> <span class="n">targets</span> <span class="k">for</span> <span class="n">obj</span> <span class="ow">in</span> <span class="n">_objects</span><span class="p">(</span><span class="n">assembly</span><span class="p">)):</span>
-            <span class="n">assemblies</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">assembly</span><span class="p">)</span>
-            <span class="k">continue</span>
-        <span class="n">copy</span> <span class="o">=</span> <span class="n">references</span><span class="o">.</span><span class="n">rebuild</span><span class="p">(</span><span class="n">assembly</span><span class="p">,</span> <span class="n">kept_children</span><span class="p">(</span><span class="n">assembly</span><span class="p">,</span> <span class="n">swaps</span><span class="p">,</span> <span class="n">targets</span><span class="p">))</span>
-        <span class="n">corresponding</span> <span class="o">=</span> <span class="n">_corresponding_objects</span><span class="p">(</span><span class="n">assembly</span><span class="p">,</span> <span class="n">copy</span><span class="p">)</span>
-        <span class="n">excluded</span> <span class="o">=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">parameter</span><span class="p">)</span> <span class="k">for</span> <span class="n">new</span> <span class="ow">in</span> <span class="n">swaps</span><span class="o">.</span><span class="n">values</span><span class="p">()</span> <span class="k">for</span> <span class="n">parameter</span> <span class="ow">in</span> <span class="n">new</span><span class="o">.</span><span class="n">get_all_parameters</span><span class="p">()}</span>
-        <span class="k">for</span> <span class="n">target_id</span><span class="p">,</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">formulas</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-            <span class="k">if</span> <span class="n">target_id</span> <span class="ow">in</span> <span class="n">corresponding</span><span class="p">:</span>
-                <span class="n">target_copy</span> <span class="o">=</span> <span class="n">corresponding</span><span class="p">[</span><span class="n">target_id</span><span class="p">]</span>
-                <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">target_copy</span><span class="p">,</span> <span class="n">LayerAreaPerMolecule</span><span class="p">):</span>
-                    <span class="n">target_copy</span><span class="o">.</span><span class="n">molecular_formula</span> <span class="o">=</span> <span class="n">item</span><span class="o">.</span><span class="n">formula</span>
-                <span class="k">else</span><span class="p">:</span>
-                    <span class="n">target_copy</span><span class="o">.</span><span class="n">chemical_structure</span> <span class="o">=</span> <span class="n">item</span><span class="o">.</span><span class="n">formula</span>
-                    <span class="n">excluded</span> <span class="o">|=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">target_copy</span><span class="o">.</span><span class="n">scattering_length_real</span><span class="p">),</span> <span class="nb">id</span><span class="p">(</span><span class="n">target_copy</span><span class="o">.</span><span class="n">scattering_length_imag</span><span class="p">)}</span>
-        <span class="n">tie_corresponding</span><span class="p">(</span><span class="n">copy</span><span class="p">,</span> <span class="n">assembly</span><span class="p">,</span> <span class="n">excluded</span><span class="p">)</span>
-        <span class="n">assemblies</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">copy</span><span class="p">)</span>
-
-    <span class="n">model</span> <span class="o">=</span> <span class="n">Model</span><span class="p">(</span>
-        <span class="n">sample</span><span class="o">=</span><span class="n">Sample</span><span class="p">(</span><span class="o">*</span><span class="n">assemblies</span><span class="p">),</span>
-        <span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span>
-        <span class="n">resolution_function</span><span class="o">=</span><span class="n">ResolutionFunction</span><span class="o">.</span><span class="n">from_dict</span><span class="p">(</span><span class="n">reference</span><span class="o">.</span><span class="n">resolution_function</span><span class="o">.</span><span class="n">as_dict</span><span class="p">()),</span>
-    <span class="p">)</span>
-    <span class="k">for</span> <span class="n">attribute</span> <span class="ow">in</span> <span class="p">(</span><span class="s1">'scale'</span><span class="p">,</span> <span class="s1">'background'</span><span class="p">,</span> <span class="s1">'guide_field_angle'</span><span class="p">,</span> <span class="s1">'applied_field'</span><span class="p">):</span>
-        <span class="n">restore</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">attribute</span><span class="p">),</span> <span class="n">snapshot</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">reference</span><span class="p">,</span> <span class="n">attribute</span><span class="p">)))</span>
-    <span class="k">return</span> <span class="n">model</span>
+    <span class="n">formulas</span> <span class="o">=</span> <span class="p">{</span><span class="nb">id</span><span class="p">(</span><span class="n">item</span><span class="o">.</span><span class="n">target</span><span class="p">):</span> <span class="n">item</span><span class="o">.</span><span class="n">formula</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">substitutions</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">item</span><span class="p">,</span> <span class="n">ReplaceFormula</span><span class="p">)}</span>
+    <span class="n">assemblies</span> <span class="o">=</span> <span class="p">[</span><span class="n">_derive_assembly</span><span class="p">(</span><span class="n">assembly</span><span class="p">,</span> <span class="n">swaps</span><span class="p">,</span> <span class="n">formulas</span><span class="p">)</span> <span class="k">for</span> <span class="n">assembly</span> <span class="ow">in</span> <span class="n">reference</span><span class="o">.</span><span class="n">sample</span><span class="p">]</span>
+    <span class="k">return</span> <span class="n">_contrast_model</span><span class="p">(</span><span class="n">reference</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">assemblies</span><span class="p">)</span>
 </code></pre></div></td></tr></table></div>
             </details>
     </div>
@@ -3341,25 +3249,7 @@ and the layers and materials a :class:<code>ReplaceFormula</code> can re-formula
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">155</span>
-<span class="normal">156</span>
-<span class="normal">157</span>
-<span class="normal">158</span>
-<span class="normal">159</span>
-<span class="normal">160</span>
-<span class="normal">161</span>
-<span class="normal">162</span>
-<span class="normal">163</span>
-<span class="normal">164</span>
-<span class="normal">165</span>
-<span class="normal">166</span>
-<span class="normal">167</span>
-<span class="normal">168</span>
-<span class="normal">169</span>
-<span class="normal">170</span>
-<span class="normal">171</span>
-<span class="normal">172</span>
-<span class="normal">173</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">173</span>
 <span class="normal">174</span>
 <span class="normal">175</span>
 <span class="normal">176</span>
@@ -3368,7 +3258,25 @@ and the layers and materials a :class:<code>ReplaceFormula</code> can re-formula
 <span class="normal">179</span>
 <span class="normal">180</span>
 <span class="normal">181</span>
-<span class="normal">182</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">substitution_candidates</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">Model</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">list</span><span class="p">[</span><span class="n">Any</span><span class="p">],</span> <span class="nb">list</span><span class="p">[</span><span class="n">Any</span><span class="p">]]:</span>
+<span class="normal">182</span>
+<span class="normal">183</span>
+<span class="normal">184</span>
+<span class="normal">185</span>
+<span class="normal">186</span>
+<span class="normal">187</span>
+<span class="normal">188</span>
+<span class="normal">189</span>
+<span class="normal">190</span>
+<span class="normal">191</span>
+<span class="normal">192</span>
+<span class="normal">193</span>
+<span class="normal">194</span>
+<span class="normal">195</span>
+<span class="normal">196</span>
+<span class="normal">197</span>
+<span class="normal">198</span>
+<span class="normal">199</span>
+<span class="normal">200</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">substitution_candidates</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">Model</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">list</span><span class="p">[</span><span class="n">Any</span><span class="p">],</span> <span class="nb">list</span><span class="p">[</span><span class="n">Any</span><span class="p">]]:</span>
 <span class="w">    </span><span class="sd">"""What :func:`derive_contrast` can substitute in `model`, each once, in sample order.</span>
 
 <span class="sd">    Returns</span>
@@ -3454,25 +3362,7 @@ parameters (:data:<code>CHEMISTRY</code>) are <code>'undecided'</code> unless <c
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">280</span>
-<span class="normal">281</span>
-<span class="normal">282</span>
-<span class="normal">283</span>
-<span class="normal">284</span>
-<span class="normal">285</span>
-<span class="normal">286</span>
-<span class="normal">287</span>
-<span class="normal">288</span>
-<span class="normal">289</span>
-<span class="normal">290</span>
-<span class="normal">291</span>
-<span class="normal">292</span>
-<span class="normal">293</span>
-<span class="normal">294</span>
-<span class="normal">295</span>
-<span class="normal">296</span>
-<span class="normal">297</span>
-<span class="normal">298</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">298</span>
 <span class="normal">299</span>
 <span class="normal">300</span>
 <span class="normal">301</span>
@@ -3502,7 +3392,25 @@ parameters (:data:<code>CHEMISTRY</code>) are <code>'undecided'</code> unless <c
 <span class="normal">325</span>
 <span class="normal">326</span>
 <span class="normal">327</span>
-<span class="normal">328</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">plan_link</span><span class="p">(</span>
+<span class="normal">328</span>
+<span class="normal">329</span>
+<span class="normal">330</span>
+<span class="normal">331</span>
+<span class="normal">332</span>
+<span class="normal">333</span>
+<span class="normal">334</span>
+<span class="normal">335</span>
+<span class="normal">336</span>
+<span class="normal">337</span>
+<span class="normal">338</span>
+<span class="normal">339</span>
+<span class="normal">340</span>
+<span class="normal">341</span>
+<span class="normal">342</span>
+<span class="normal">343</span>
+<span class="normal">344</span>
+<span class="normal">345</span>
+<span class="normal">346</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">plan_link</span><span class="p">(</span>
     <span class="n">follower</span><span class="p">:</span> <span class="n">Model</span><span class="p">,</span>
     <span class="n">reference</span><span class="p">:</span> <span class="n">Model</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
@@ -3576,15 +3484,15 @@ parameters (:data:<code>CHEMISTRY</code>) are <code>'undecided'</code> unless <c
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">355</span>
-<span class="normal">356</span>
-<span class="normal">357</span>
-<span class="normal">358</span>
-<span class="normal">359</span>
-<span class="normal">360</span>
-<span class="normal">361</span>
-<span class="normal">362</span>
-<span class="normal">363</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">follows</span><span class="p">(</span><span class="n">parameter</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">,</span> <span class="n">leader</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">373</span>
+<span class="normal">374</span>
+<span class="normal">375</span>
+<span class="normal">376</span>
+<span class="normal">377</span>
+<span class="normal">378</span>
+<span class="normal">379</span>
+<span class="normal">380</span>
+<span class="normal">381</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">follows</span><span class="p">(</span><span class="n">parameter</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">,</span> <span class="n">leader</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Whether `parameter` is a plain equality tie to `leader`."""</span>
     <span class="n">dependency_map</span> <span class="o">=</span> <span class="n">parameter</span><span class="o">.</span><span class="n">dependency_map</span> <span class="ow">or</span> <span class="p">{}</span>
     <span class="k">return</span> <span class="p">(</span>
@@ -3620,21 +3528,21 @@ parameters (:data:<code>CHEMISTRY</code>) are <code>'undecided'</code> unless <c
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">194</span>
-<span class="normal">195</span>
-<span class="normal">196</span>
-<span class="normal">197</span>
-<span class="normal">198</span>
-<span class="normal">199</span>
-<span class="normal">200</span>
-<span class="normal">201</span>
-<span class="normal">202</span>
-<span class="normal">203</span>
-<span class="normal">204</span>
-<span class="normal">205</span>
-<span class="normal">206</span>
-<span class="normal">207</span>
-<span class="normal">208</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">tie_corresponding</span><span class="p">(</span><span class="n">copy</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">reference</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">excluded</span><span class="p">:</span> <span class="nb">set</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">())</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Parameter</span><span class="p">]:</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">212</span>
+<span class="normal">213</span>
+<span class="normal">214</span>
+<span class="normal">215</span>
+<span class="normal">216</span>
+<span class="normal">217</span>
+<span class="normal">218</span>
+<span class="normal">219</span>
+<span class="normal">220</span>
+<span class="normal">221</span>
+<span class="normal">222</span>
+<span class="normal">223</span>
+<span class="normal">224</span>
+<span class="normal">225</span>
+<span class="normal">226</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">tie_corresponding</span><span class="p">(</span><span class="n">copy</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">reference</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">excluded</span><span class="p">:</span> <span class="nb">set</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">())</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">Parameter</span><span class="p">]:</span>
 <span class="w">    </span><span class="sd">"""Tie every independent parameter of `copy` to the reference parameter at the same path.</span>
 
 <span class="sd">    Parameters that are the same object, have no counterpart or are listed in</span>
@@ -3674,15 +3582,15 @@ parameters (:data:<code>CHEMISTRY</code>) are <code>'undecided'</code> unless <c
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">260</span>
-<span class="normal">261</span>
-<span class="normal">262</span>
-<span class="normal">263</span>
-<span class="normal">264</span>
-<span class="normal">265</span>
-<span class="normal">266</span>
-<span class="normal">267</span>
-<span class="normal">268</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">snapshot</span><span class="p">(</span><span class="n">parameter</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">278</span>
+<span class="normal">279</span>
+<span class="normal">280</span>
+<span class="normal">281</span>
+<span class="normal">282</span>
+<span class="normal">283</span>
+<span class="normal">284</span>
+<span class="normal">285</span>
+<span class="normal">286</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">snapshot</span><span class="p">(</span><span class="n">parameter</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""The state :func:`restore` gives back to `parameter` (a tie replaces its value, bounds and uncertainty)."""</span>
     <span class="k">return</span> <span class="p">{</span>
         <span class="s1">'value'</span><span class="p">:</span> <span class="n">parameter</span><span class="o">.</span><span class="n">value</span><span class="p">,</span>
@@ -3711,13 +3619,13 @@ parameters (:data:<code>CHEMISTRY</code>) are <code>'undecided'</code> unless <c
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/contrasts.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">271</span>
-<span class="normal">272</span>
-<span class="normal">273</span>
-<span class="normal">274</span>
-<span class="normal">275</span>
-<span class="normal">276</span>
-<span class="normal">277</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">restore</span><span class="p">(</span><span class="n">parameter</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">289</span>
+<span class="normal">290</span>
+<span class="normal">291</span>
+<span class="normal">292</span>
+<span class="normal">293</span>
+<span class="normal">294</span>
+<span class="normal">295</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">restore</span><span class="p">(</span><span class="n">parameter</span><span class="p">:</span> <span class="n">Parameter</span><span class="p">,</span> <span class="n">state</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
     <span class="n">parameter</span><span class="o">.</span><span class="n">min</span><span class="p">,</span> <span class="n">parameter</span><span class="o">.</span><span class="n">max</span> <span class="o">=</span> <span class="o">-</span><span class="nb">float</span><span class="p">(</span><span class="s1">'inf'</span><span class="p">),</span> <span class="nb">float</span><span class="p">(</span><span class="s1">'inf'</span><span class="p">)</span>
     <span class="n">parameter</span><span class="o">.</span><span class="n">value</span> <span class="o">=</span> <span class="n">state</span><span class="p">[</span><span class="s1">'value'</span><span class="p">]</span>
     <span class="n">parameter</span><span class="o">.</span><span class="n">min</span><span class="p">,</span> <span class="n">parameter</span><span class="o">.</span><span class="n">max</span> <span class="o">=</span> <span class="n">state</span><span class="p">[</span><span class="s1">'min'</span><span class="p">],</span> <span class="n">state</span><span class="p">[</span><span class="s1">'max'</span><span class="p">]</span>
