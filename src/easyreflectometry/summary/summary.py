@@ -5,9 +5,11 @@ import contextlib
 import io
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from html import escape
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version
+from pathlib import Path
 from urllib.parse import quote
 
 import matplotlib.pyplot as plt
@@ -71,6 +73,17 @@ _ENGINE_URLS: dict[str, str] = {
     'bumps': 'https://bumps.readthedocs.io',
     'dfo': 'https://github.com/fitbenchmarking/dfo-ls',
 }
+
+
+def _software_versions(extra: dict[str, str] | None = None) -> str:
+    """*extra* software, then the versions of easyreflectometry and the easyscience core it runs on."""
+    parts = [f'{escape(name)} {escape(str(ver))}' for name, ver in (extra or {}).items()]
+    for package in ('easyreflectometry', 'easyscience'):
+        try:
+            parts.append(f'{package} {version(package)}')
+        except PackageNotFoundError:
+            parts.append(f'{package} (version unknown)')
+    return ', '.join(parts)
 
 
 def _engine_link(name: str, package: str | None = None) -> str:
@@ -193,9 +206,19 @@ class _SldSeries:
 
 
 class Summary:
-    def __init__(self, project: Project):
-        """Init function."""
+    def __init__(self, project: Project, software: dict[str, str] | None = None):
+        """Init function.
+
+        Parameters
+        ----------
+        project : Project
+            The project to report on.
+        software : dict[str, str] | None, optional
+            Further software and its version to list in the report, before the
+            library's own; an application names itself here.
+        """
         self._project = project
+        self._software = dict(software or {})
 
     def compile_html_summary(self, figures: bool = False, interactive: bool = True) -> str:
         """Compile html summary.
@@ -218,7 +241,7 @@ class Summary:
 
         experiments_section = self._experiments_section()
         if experiments_section == '':  # no experiments
-            experiments_section = '<td>No experiments</td>'
+            experiments_section = '<tr><td>No experiments</td></tr>'
         html = html.replace('experiments_section', experiments_section)
 
         html = html.replace('refinement_section', self._refinement_section())
@@ -418,6 +441,8 @@ class Summary:
         html_project = html_project.replace('project_title', f'{name}')
         html_project = html_project.replace('project_description', f'{short_description}')
         html_project = html_project.replace('num_experiments', f'{len(self._project.experiments)}')
+        html_project = html_project.replace('report_created', datetime.now().astimezone().strftime('%Y-%m-%d %H:%M UTC%z'))
+        html_project = html_project.replace('software_versions', _software_versions(self._software))
         return html_project
 
     def _sample_section(self) -> str:
@@ -480,12 +505,14 @@ class Summary:
             resolution_function = f'{resolution_function} {precentage}%'
         range_min = min(dataset.y)
         range_max = max(dataset.y)
-        range_units = 'Å⁻¹'
+        # File names only: a report is shared, the folders it came from are the author's.
+        source_files = getattr(dataset, 'source_files', None) or []
+        data_files = ', '.join(escape(Path(path).name) for path in source_files) or 'n/a'
         html_experiment = HTML_DATA_COLLECTION_TEMPLATE
         html_experiment = html_experiment.replace('experiment_name', _truncate_name(experiment_name))
         html_experiment = html_experiment.replace('range_min', _format_value(range_min, 2))
         html_experiment = html_experiment.replace('range_max', _format_value(range_max, 2))
-        html_experiment = html_experiment.replace('range_units', f'{range_units}')
+        html_experiment = html_experiment.replace('data_files', data_files)
         html_experiment = html_experiment.replace('num_data_points', f'{num_data_points}')
         html_experiment = html_experiment.replace('resolution_function', f'{resolution_function}')
         return html_experiment
@@ -515,10 +542,8 @@ class Summary:
 
         goodness_of_fit = self._compute_goodness_of_fit()
 
-        html_refinement = html_refinement.replace(
-            'calculation_engine',
-            _engine_link(self._project._calculator.current_interface_name),
-        )
+        calculator = self._project._calculator.current_interface_name
+        html_refinement = html_refinement.replace('calculation_engine', _engine_link(calculator, calculator))
         html_refinement = html_refinement.replace('minimization_engine', _engine_link(minimizer_name, minimizer_package))
         html_refinement = html_refinement.replace('goodness_of_fit', goodness_of_fit)
         html_refinement = html_refinement.replace('num_fit_free_params', fit_free_params)

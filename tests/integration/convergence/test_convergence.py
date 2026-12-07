@@ -1,10 +1,11 @@
 # SPDX-FileCopyrightText: 2026 EasyScience contributors <https://github.com/easyscience>
 # SPDX-License-Identifier: BSD-3-Clause
-"""Does LMFit reach the attainable answer? See ``MD/LMFIT_CONVERGENCE.md``.
+"""Does LMFit reach the attainable answer, and stay there?
 
 The real-data fixtures are representative, not the case the original
 complaint was made on; passing them does not close that complaint.
-Reference costs and how they were produced are in ``reference.md``.
+Reference costs, how they were produced and what was found about LMFit
+leaving a good answer are in ``reference.md``.
 """
 
 import os
@@ -19,6 +20,7 @@ from easyreflectometry.calculators import CalculatorFactory
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.data.measurement import load
 from easyreflectometry.data.measurement import load_as_dataset
+from easyreflectometry.fitting import LEASTSQ_BOUND_OFFSET
 from easyreflectometry.fitting import MultiFitter
 from easyreflectometry.model import Model
 from easyreflectometry.model import PercentageFwhm
@@ -32,6 +34,18 @@ PATHS = {'example': os.path.join(STATIC, 'example.ort'), 'e361': os.path.join(ST
 #: Classical chi2 references, see reference.md.
 REFERENCE = {('example', 'model'): 1262.352, ('example', 'pointwise'): 1008.59, ('e361', 'model'): 380.506}
 LEAST_SQUARES = [Minimizers.LMFit_leastsq, Minimizers.LMFit_scipy_least_squares]
+#: The free parameters at the reference cost (film_model order), from the
+#: differential evolution runs of reference.md.
+OPTIMUM = {
+    'example': [3.27742e-07, 8.2218, 39.1407, 2.38507, 10.0785, 258.333, 0.873999],
+    'e361': [1.38722e-05, 13.1079, 0.534557, 211.816, 6.36, 1.0134],
+}
+#: Offsets from OPTIMUM['e361'], as fractions of each range, that clip the
+#: D2O SLD to its upper bound and on which leastsq used not to move.
+E361_BOUND_STARTS = [
+    [-0.0464, 0.0015, -0.0034, 0.0417, 0.0129, 0.0014],
+    [-0.0003, -0.0252, -0.0488, -0.0308, 0.0192, -0.0299],
+]
 
 
 @pytest.fixture(autouse=True)
@@ -175,17 +189,34 @@ def test_every_free_parameter_reaches_the_calculator(case):
         assert np.max(np.abs(changed - base)) > 0, parameter.name
 
 
-def test_leastsq_warns_when_a_parameter_starts_on_a_bound():
+def test_leastsq_starts_a_parameter_on_a_bound_just_inside_it():
     model = film_model('e361')
     film_thickness = model.sample[2].layers[0].thickness
     film_thickness.value = film_thickness.max
     fitter = MultiFitter(model)
-    with pytest.warns(UserWarning, match='start on a bound'):
+    with pytest.warns(UserWarning, match='start on a bound, where LMFit leastsq cannot move them'):
         fitter.prepare(fitter._datagroup_inputs(load(PATHS['e361']))[1])
+    span = film_thickness.max - film_thickness.min
+    assert film_thickness.value == pytest.approx(film_thickness.max - LEASTSQ_BOUND_OFFSET * span)
+
+    # Other minimizers handle a bound start themselves: nothing is moved or reported.
+    film_thickness.value = film_thickness.max
     fitter.switch_minimizer(Minimizers.LMFit_scipy_least_squares)
     with warnings.catch_warnings():
         warnings.simplefilter('error')
         fitter.prepare(fitter._datagroup_inputs(load(PATHS['e361']))[1])
+    assert film_thickness.value == film_thickness.max
+
+
+def test_leastsq_reports_but_does_not_move_a_one_sided_bound_start():
+    model = film_model('e361')
+    background = model.background
+    background.max = np.inf
+    background.value = background.min
+    fitter = MultiFitter(model)
+    with pytest.warns(UserWarning, match='move it away from its bound'):
+        fitter.prepare(fitter._datagroup_inputs(load(PATHS['e361']))[1])
+    assert background.value == background.min
 
 
 @pytest.mark.slow
@@ -213,6 +244,32 @@ class TestRealData:
         metrics = run.finalize(run.execute())[0]
         resolution = 'pointwise' if getattr(dataset, 'resolution_function', None) is not None else 'model'
         assert metrics['classical_chi2'] <= 1.10 * REFERENCE[(case, resolution)]
+
+    @pytest.mark.parametrize('minimizer', [*LEAST_SQUARES, Minimizers.Bumps_lm, Minimizers.DFO_leastsq])
+    @pytest.mark.parametrize('case', ['example', 'e361'])
+    def test_a_fit_started_at_the_optimum_stays_there(self, case, minimizer):
+        # The complaint, literally: started at the answer, does the fit leave it?
+        model = film_model(case)
+        for parameter, value in zip(model.get_free_parameters(), OPTIMUM[case]):
+            parameter.value = value
+        fitter = MultiFitter(model)
+        fitter.switch_minimizer(minimizer)
+        fitter.fit(load(PATHS[case]))
+        assert classical_cost(model, load_as_dataset(PATHS[case])) <= REFERENCE[(case, 'model')] * (1 + 1e-5)
+
+    @pytest.mark.parametrize('offsets', E361_BOUND_STARTS)
+    def test_leastsq_refits_from_a_start_on_the_bound(self, offsets):
+        # Near the optimum, with the D2O SLD clipped to its upper bound (where
+        # the optimum is): leastsq used to stay where it started.
+        model = film_model('e361')
+        for parameter, value, offset in zip(model.get_free_parameters(), OPTIMUM['e361'], offsets):
+            parameter.value = float(np.clip(value + offset * (parameter.max - parameter.min), parameter.min, parameter.max))
+        d2o_sld = model.sample[3].layers[0].material.sld
+        assert d2o_sld.value == d2o_sld.max
+        fitter = MultiFitter(model)
+        with pytest.warns(UserWarning, match='start on a bound'):
+            fitter.fit(load(PATHS['e361']))
+        assert classical_cost(model, load_as_dataset(PATHS['e361'])) <= 1.10 * REFERENCE[('e361', 'model')]
 
     @pytest.mark.parametrize('case', ['example', 'e361'])
     def test_least_squares_leaves_an_upper_bound_start(self, case):

@@ -13,6 +13,10 @@ compared, not only the first build.
 ``refl1d.npz`` was recorded again once, on purpose: the stateless port first
 reproduced the ``develop`` arrays, then refl1d oversampling, which ``develop``
 never applied, was switched on (see CHANGELOG.md, 2.0.0, Calculators).
+It was recorded a second time when the refl1d profile depth was fixed: refl1d
+reversed the profile values but not ``z``, shifting every ``*_z`` array
+whenever the two outer margins differ (``five_layer`` by 2 Å). Only the
+``*_z`` arrays changed.
 
 Record one engine, never to make a failing port pass::
 
