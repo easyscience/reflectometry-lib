@@ -2755,6 +2755,7 @@ and used, for example, to follow an antibiotic into a membrane.</p>
 
 <span class="n">profile</span> <span class="o">=</span> <span class="n">sample</span><span class="o">.</span><span class="n">volume_fraction_profile</span><span class="p">()</span>  <span class="c1"># no calculator needed</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">labels</span><span class="p">)</span>                       <span class="c1"># component key -&gt; label</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">profile</span><span class="o">.</span><span class="n">materials</span><span class="p">)</span>                    <span class="c1"># component key -&gt; its material</span>
 <span class="n">plot_volume_fraction</span><span class="p">(</span><span class="n">profile</span><span class="p">)</span>               <span class="c1"># one filled trace per component</span>
 
 <span class="c1"># Presentation grouping: merge and rename traces</span>
@@ -2762,7 +2763,9 @@ and used, for example, to follow an antibiotic into a membrane.</p>
 <span class="n">plot_volume_fraction</span><span class="p">(</span><span class="n">grouped</span><span class="p">,</span> <span class="n">style</span><span class="o">=</span><span class="s1">'line'</span><span class="p">)</span>
 </code></pre></div>
 <p><code>Project.volume_fraction_data_for_model_at_index</code> returns the same
-profiles as <code>DataSet1D</code> objects for use in a GUI or a report.</p>
+profiles as <code>DataSet1D</code> objects for use in a GUI or a report. The
+summary report (<code>Summary</code>) has a volume fraction figure with one panel
+per model.</p>
 <p>How it is built:</p>
 <ul>
 <li>Every layer is decomposed into its materials: a <code>MaterialSolvated</code> or
@@ -2797,8 +2800,11 @@ name but differ in SLD are never merged automatically; use
 <li>Fractions sum to one but need not stay within <code>[0, 1]</code>: with very
   different roughness on the two sides of a thin layer a fraction dips
   below zero. The values are reported unchanged, a
-  <code>VolumeFractionWarning</code> says where, and the plot shows the dip. The
-  remedy is in the roughness parameters, not in the plot.</li>
+  <code>VolumeFractionWarning</code> says where, and the plot shows the dip.
+  <code>profile.excursions()</code> lists the same components, with their lowest
+  and highest fraction and where they are, for a program that reports
+  them itself. The remedy is in the roughness parameters, not in the
+  plot.</li>
 <li>A <code>solvent_fraction</code> may describe lateral patchiness rather than
   solvation; the in-plane average is drawn either way.</li>
 <li>For a <code>LayerAreaPerMolecule</code> the fractions are those of the current

@@ -49894,8 +49894,9 @@ linear blend of its end materials.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A fraction dips below <code>-NEGATIVE_FRACTION_TOLERANCE</code> somewhere on the
-grid (strongly unequal roughness around a thin layer).</p>
+                <p>A fraction leaves <code>[0, 1]</code> by more than <code>NEGATIVE_FRACTION_TOLERANCE</code>
+somewhere on the grid (strongly unequal roughness around a thin layer);
+see :meth:<code>VolumeFractionProfile.excursions</code>.</p>
 <!-- prettier-ignore-start -->
 
 <!-- prettier-ignore-end -->
@@ -49908,61 +49909,7 @@ grid (strongly unequal roughness around a thin layer).</p>
 
             <details class="mkdocstrings-source">
               <summary>Source code in <code>src/easyreflectometry/sample/volume_fraction.py</code></summary>
-              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">206</span>
-<span class="normal">207</span>
-<span class="normal">208</span>
-<span class="normal">209</span>
-<span class="normal">210</span>
-<span class="normal">211</span>
-<span class="normal">212</span>
-<span class="normal">213</span>
-<span class="normal">214</span>
-<span class="normal">215</span>
-<span class="normal">216</span>
-<span class="normal">217</span>
-<span class="normal">218</span>
-<span class="normal">219</span>
-<span class="normal">220</span>
-<span class="normal">221</span>
-<span class="normal">222</span>
-<span class="normal">223</span>
-<span class="normal">224</span>
-<span class="normal">225</span>
-<span class="normal">226</span>
-<span class="normal">227</span>
-<span class="normal">228</span>
-<span class="normal">229</span>
-<span class="normal">230</span>
-<span class="normal">231</span>
-<span class="normal">232</span>
-<span class="normal">233</span>
-<span class="normal">234</span>
-<span class="normal">235</span>
-<span class="normal">236</span>
-<span class="normal">237</span>
-<span class="normal">238</span>
-<span class="normal">239</span>
-<span class="normal">240</span>
-<span class="normal">241</span>
-<span class="normal">242</span>
-<span class="normal">243</span>
-<span class="normal">244</span>
-<span class="normal">245</span>
-<span class="normal">246</span>
-<span class="normal">247</span>
-<span class="normal">248</span>
-<span class="normal">249</span>
-<span class="normal">250</span>
-<span class="normal">251</span>
-<span class="normal">252</span>
-<span class="normal">253</span>
-<span class="normal">254</span>
-<span class="normal">255</span>
-<span class="normal">256</span>
-<span class="normal">257</span>
-<span class="normal">258</span>
-<span class="normal">259</span>
-<span class="normal">260</span>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal">260</span>
 <span class="normal">261</span>
 <span class="normal">262</span>
 <span class="normal">263</span>
@@ -49972,7 +49919,63 @@ grid (strongly unequal roughness around a thin layer).</p>
 <span class="normal">267</span>
 <span class="normal">268</span>
 <span class="normal">269</span>
-<span class="normal">270</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">volume_fraction_profile</span><span class="p">(</span>
+<span class="normal">270</span>
+<span class="normal">271</span>
+<span class="normal">272</span>
+<span class="normal">273</span>
+<span class="normal">274</span>
+<span class="normal">275</span>
+<span class="normal">276</span>
+<span class="normal">277</span>
+<span class="normal">278</span>
+<span class="normal">279</span>
+<span class="normal">280</span>
+<span class="normal">281</span>
+<span class="normal">282</span>
+<span class="normal">283</span>
+<span class="normal">284</span>
+<span class="normal">285</span>
+<span class="normal">286</span>
+<span class="normal">287</span>
+<span class="normal">288</span>
+<span class="normal">289</span>
+<span class="normal">290</span>
+<span class="normal">291</span>
+<span class="normal">292</span>
+<span class="normal">293</span>
+<span class="normal">294</span>
+<span class="normal">295</span>
+<span class="normal">296</span>
+<span class="normal">297</span>
+<span class="normal">298</span>
+<span class="normal">299</span>
+<span class="normal">300</span>
+<span class="normal">301</span>
+<span class="normal">302</span>
+<span class="normal">303</span>
+<span class="normal">304</span>
+<span class="normal">305</span>
+<span class="normal">306</span>
+<span class="normal">307</span>
+<span class="normal">308</span>
+<span class="normal">309</span>
+<span class="normal">310</span>
+<span class="normal">311</span>
+<span class="normal">312</span>
+<span class="normal">313</span>
+<span class="normal">314</span>
+<span class="normal">315</span>
+<span class="normal">316</span>
+<span class="normal">317</span>
+<span class="normal">318</span>
+<span class="normal">319</span>
+<span class="normal">320</span>
+<span class="normal">321</span>
+<span class="normal">322</span>
+<span class="normal">323</span>
+<span class="normal">324</span>
+<span class="normal">325</span>
+<span class="normal">326</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">volume_fraction_profile</span><span class="p">(</span>
     <span class="n">sample</span><span class="p">:</span> <span class="s1">'Sample'</span><span class="p">,</span>
     <span class="n">z</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
@@ -50020,12 +50023,13 @@ grid (strongly unequal roughness around a thin layer).</p>
 <span class="sd">    Warns</span>
 <span class="sd">    -----</span>
 <span class="sd">    VolumeFractionWarning</span>
-<span class="sd">        A fraction dips below ``-NEGATIVE_FRACTION_TOLERANCE`` somewhere on the</span>
-<span class="sd">        grid (strongly unequal roughness around a thin layer).</span>
+<span class="sd">        A fraction leaves ``[0, 1]`` by more than ``NEGATIVE_FRACTION_TOLERANCE``</span>
+<span class="sd">        somewhere on the grid (strongly unequal roughness around a thin layer);</span>
+<span class="sd">        see :meth:`VolumeFractionProfile.excursions`.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">z</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">max_delta_z</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s1">'Give either z or max_delta_z, not both.'</span><span class="p">)</span>
-    <span class="n">slabs</span><span class="p">,</span> <span class="n">labels</span> <span class="o">=</span> <span class="n">_resolve_slabs</span><span class="p">(</span><span class="n">sample</span><span class="p">,</span> <span class="n">merge_equivalent</span><span class="o">=</span><span class="n">merge_equivalent</span><span class="p">)</span>
+    <span class="n">slabs</span><span class="p">,</span> <span class="n">labels</span><span class="p">,</span> <span class="n">materials</span> <span class="o">=</span> <span class="n">_resolve_slabs</span><span class="p">(</span><span class="n">sample</span><span class="p">,</span> <span class="n">merge_equivalent</span><span class="o">=</span><span class="n">merge_equivalent</span><span class="p">)</span>
     <span class="n">grid</span> <span class="o">=</span> <span class="n">_default_grid</span><span class="p">(</span><span class="n">slabs</span><span class="p">,</span> <span class="n">max_delta_z</span><span class="p">)</span> <span class="k">if</span> <span class="n">z</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">_validated_grid</span><span class="p">(</span><span class="n">z</span><span class="p">)</span>
 
     <span class="n">thickness</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">slab</span><span class="o">.</span><span class="n">thickness</span> <span class="k">for</span> <span class="n">slab</span> <span class="ow">in</span> <span class="n">slabs</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
@@ -50035,8 +50039,9 @@ grid (strongly unequal roughness around a thin layer).</p>
     <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">labels</span><span class="p">:</span>
         <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">slab</span><span class="o">.</span><span class="n">composition</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span> <span class="k">for</span> <span class="n">slab</span> <span class="ow">in</span> <span class="n">slabs</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
         <span class="n">fractions</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">_smear</span><span class="p">(</span><span class="n">grid</span><span class="p">,</span> <span class="n">interfaces</span><span class="p">,</span> <span class="n">sigmas</span><span class="p">,</span> <span class="n">values</span><span class="p">)</span>
-    <span class="n">_warn_if_inadmissible</span><span class="p">(</span><span class="n">grid</span><span class="p">,</span> <span class="n">fractions</span><span class="p">,</span> <span class="n">labels</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">VolumeFractionProfile</span><span class="p">(</span><span class="n">z</span><span class="o">=</span><span class="n">grid</span><span class="p">,</span> <span class="n">fractions</span><span class="o">=</span><span class="n">fractions</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="n">labels</span><span class="p">)</span>
+    <span class="n">profile</span> <span class="o">=</span> <span class="n">VolumeFractionProfile</span><span class="p">(</span><span class="n">z</span><span class="o">=</span><span class="n">grid</span><span class="p">,</span> <span class="n">fractions</span><span class="o">=</span><span class="n">fractions</span><span class="p">,</span> <span class="n">labels</span><span class="o">=</span><span class="n">labels</span><span class="p">,</span> <span class="n">materials</span><span class="o">=</span><span class="n">materials</span><span class="p">)</span>
+    <span class="n">_warn_if_inadmissible</span><span class="p">(</span><span class="n">profile</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">profile</span>
 </code></pre></div></td></tr></table></div>
             </details>
     </div>
