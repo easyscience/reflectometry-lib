@@ -12,11 +12,16 @@
 # The `concurrency` configuration below ensures that only the latest run
 # for the same PR remains active, canceling any previous in-progress
 # run.
+#
+# The trigger is `pull_request`, not `pull_request_target`: the check only
+# reads the labels from the event, so it needs no secrets or write access,
+# and GitHub no longer allows `pull_request_target` on public repositories
+# by default (the runs fail to start).
 
 name: PR labels check
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, labeled, unlabeled, synchronize]
 
 concurrency:
@@ -32,8 +37,12 @@ jobs:
 
     steps:
       - name: Check for valid labels
+        # Passed through the environment, not pasted into the script, so a label
+        # name with quotes or shell syntax in it cannot break or alter the script.
+        env:
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
-          PR_LABELS=$(echo '${{ toJson(github.event.pull_request.labels.*.name) }}' | jq -r '.[]')
+          PR_LABELS=$(echo "$PR_LABELS_JSON" | jq -r '.[]')
 
           echo "Current PR labels: $PR_LABELS"
           VALID_LABELS=(

@@ -2566,42 +2566,58 @@ class Project:
             Nothing is changed then.
         """
         plan = self.plan_model_removal(index)
-        if len(self._models) <= 1:
-            raise ValueError('Cannot remove the last model from the project')
-        if plan.experiments and experiments != 'remove':
-            if not isinstance(experiments, int) or experiments == index or not 0 <= experiments < len(self._models):
-                raise ValueError(
-                    f'Experiments {plan.experiments} use the model; pass experiments="remove" '
-                    'or the index of another model to bind them to.'
-                )
+        self._check_model_removal(index, plan, experiments)
 
         for parameter in plan.dependents:
             self._untie(parameter)
         removed = self._models[index]
-        self._links = [link for link in self._links if removed not in (link.follower, link.reference)]
-        self._contrasts = [pair for pair in self._contrasts if removed not in pair]
-        remap = {key: key for key in self._experiments}
-        if experiments == 'remove':
-            for key in reversed(plan.experiments):
-                step = self.remove_experiment(key)
-                remap = {old: step[new] for old, new in remap.items() if new in step}
-        elif plan.experiments:
-            for key in plan.experiments:
-                self._experiments[key].model = self._models[experiments]
+        self._forget_model_relations(removed)
+        remap = self._settle_experiments_of_removed_model(plan.experiments, experiments)
         self._keeping_inequality_paths(lambda: self._models.pop(index))
         self._calculator.discard_model(removed.unique_name)
         self._invalidate_fitter()
+        self._select_after_model_removal(index)
+        return ModelRemoval(plan.experiments, plan.dependents, plan.inequality_constraints, remap)
 
-        # Adjust current model index if necessary
+    def _check_model_removal(self, index: int, plan: 'ModelRemoval', experiments: Union[str, int, None]) -> None:
+        """Raise ValueError if :meth:`remove_model_at_index` cannot go ahead as asked."""
+        if len(self._models) <= 1:
+            raise ValueError('Cannot remove the last model from the project')
+        if not plan.experiments or experiments == 'remove':
+            return
+        if not isinstance(experiments, int) or experiments == index or not 0 <= experiments < len(self._models):
+            raise ValueError(
+                f'Experiments {plan.experiments} use the model; pass experiments="remove" '
+                'or the index of another model to bind them to.'
+            )
+
+    def _forget_model_relations(self, model: Model) -> None:
+        """Drop the link records and contrast pairs that involve `model`."""
+        self._links = [link for link in self._links if model not in (link.follower, link.reference)]
+        self._contrasts = [pair for pair in self._contrasts if model not in pair]
+
+    def _settle_experiments_of_removed_model(self, keys: list, experiments: Union[str, int, None]) -> dict:
+        """Remove the experiments `keys` (``experiments='remove'``) or rebind them to the
+        model at index `experiments`; return the old experiment keys mapped to the new ones."""
+        remap = {key: key for key in self._experiments}
+        if experiments == 'remove':
+            for key in reversed(keys):
+                step = self.remove_experiment(key)
+                remap = {old: step[new] for old, new in remap.items() if new in step}
+        else:
+            for key in keys:
+                self._experiments[key].model = self._models[experiments]
+        return remap
+
+    def _select_after_model_removal(self, index: int) -> None:
+        """Keep the current model index on a model after the one at `index` was removed,
+        and reset the assembly and layer selection."""
         if self._current_model_index >= len(self._models):
             self._current_model_index = len(self._models) - 1
         elif self._current_model_index > index:
             self._current_model_index -= 1
-
-        # Reset assembly and layer indices for the new current model
         self._current_assembly_index = 0
         self._current_layer_index = 0
-        return ModelRemoval(plan.experiments, plan.dependents, plan.inequality_constraints, remap)
 
     def move_model(self, index: int, new_index: int) -> None:
         """Move the model at `index` to `new_index`, keeping inequality constraints on their parameters."""
