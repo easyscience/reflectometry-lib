@@ -23,7 +23,11 @@ from easyreflectometry import Project
 from easyreflectometry.calculators import PolarizationChannel
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.data import PolarizedDataSet
+from easyreflectometry.plot import color_cycle
+from easyreflectometry.plot import plot_volume_fraction
+from easyreflectometry.sample import VolumeFractionProfile
 from easyreflectometry.sample import paths
+from easyreflectometry.sample import volume_fraction_profile
 
 from .html_templates import HTML_DATA_COLLECTION_TEMPLATE
 from .html_templates import HTML_FIGURES_TEMPLATE
@@ -290,6 +294,19 @@ class Summary:
         fig.savefig(filename, dpi=600)
         plt.close()
 
+    def save_volume_fraction_plot(self, filename: str) -> None:
+        """Save the volume fraction figure: one panel per model, on a shared z axis."""
+        profiles = self._volume_fraction_profiles()
+        fig, axes = plt.subplots(max(len(profiles), 1), 1, sharex=True, squeeze=False)
+        for ax, (name, profile) in zip(axes[:, 0], profiles):
+            plot_volume_fraction(profile, ax)
+            ax.set_title(name)
+            ax.set_xlabel('')
+        axes[-1, 0].set_xlabel('z (Å)')
+        fig.tight_layout()
+        fig.savefig(filename, dpi=600)
+        plt.close(fig)
+
     def save_fit_experiment_plot(self, filename: str) -> None:
         """Save the reflectivity figure; see :meth:`_reflectivity_series` for what it draws."""
         fig = plt.figure()
@@ -331,6 +348,16 @@ class Summary:
             _SldSeries(model.name, self._project.sld_data_for_model_at_index(index), model.color)
             for index, model in enumerate(self._project.models)
         ]
+
+    def _volume_fraction_profiles(self) -> list[tuple[str, VolumeFractionProfile]]:
+        """``(model name, profile)`` of every model that has a volume fraction profile."""
+        profiles = []
+        for model in self._project.models:
+            try:
+                profiles.append((model.name, volume_fraction_profile(model.sample)))
+            except ValueError as error:  # e.g. fewer than two layers: the other models are still drawn
+                logging.getLogger(__name__).info('No volume fraction profile for %s: %s', model.name, error)
+        return profiles
 
     def _drawn_datasets(self) -> list[tuple[int, PolarizationChannel | None]]:
         """``(experiment key, channel)`` of every measured dataset the reflectivity figure draws.
@@ -572,12 +599,15 @@ class Summary:
         html_figures = HTML_FIGURES_TEMPLATE
         path_sld = self._project.path / 'sld_plot.jpg'
         path_fit_experiment = self._project.path / 'fit_experiment_plot.jpg'
+        path_volume_fraction = self._project.path / 'volume_fraction_plot.jpg'
 
         self.save_sld_plot(path_sld)
         self.save_fit_experiment_plot(path_fit_experiment)
+        self.save_volume_fraction_plot(path_volume_fraction)
 
         html_figures = html_figures.replace('path_sld_plot', str(path_sld))
         html_figures = html_figures.replace('path_fit_experiment_plot', str(path_fit_experiment))
+        html_figures = html_figures.replace('path_volume_fraction_plot', str(path_volume_fraction))
         return html_figures
 
     def _interactive_figures_section(self) -> str:
@@ -604,9 +634,18 @@ class Summary:
             default_height='480px',
         )
 
+        volume_fraction_div = pio.to_html(
+            self._volume_fraction_plotly_figure(),
+            include_plotlyjs=False,
+            full_html=False,
+            default_width='640px',
+            default_height='480px',
+        )
+
         html_figures = HTML_INTERACTIVE_FIGURES_TEMPLATE
         html_figures = html_figures.replace('sld_plot_div', sld_div)
         html_figures = html_figures.replace('fit_experiment_plot_div', fit_experiment_div)
+        html_figures = html_figures.replace('volume_fraction_plot_div', volume_fraction_div)
         return html_figures
 
     def _sld_plotly_figure(self):
@@ -631,6 +670,47 @@ class Summary:
             margin={'l': 70, 'r': 20, 't': 30, 'b': 50},
             legend={'x': 0.99, 'xanchor': 'right', 'y': 0.99, 'yanchor': 'top'},
         )
+        return fig
+
+    def _volume_fraction_plotly_figure(self):
+        """Interactive volume fraction figure: one panel per model, on a shared z axis.
+
+        Each component is a line filled down to zero, the traces overlapping as in
+        :func:`~easyreflectometry.plot.plot_volume_fraction`, in the same colours.
+        """
+        import plotly.graph_objects as go
+        from matplotlib.colors import to_rgba
+        from plotly.subplots import make_subplots
+
+        profiles = self._volume_fraction_profiles()
+        fig = make_subplots(
+            rows=max(len(profiles), 1),
+            cols=1,
+            shared_xaxes=True,
+            subplot_titles=[name for name, _ in profiles],
+        )
+        for row, (name, profile) in enumerate(profiles, start=1):
+            for index, (key, values) in enumerate(profile.fractions.items()):
+                color = color_cycle[index % len(color_cycle)]
+                red, green, blue, _ = to_rgba(color)
+                fig.add_trace(
+                    go.Scatter(
+                        x=np.asarray(profile.z),
+                        y=np.asarray(values),
+                        mode='lines',
+                        fill='tozeroy',
+                        fillcolor=f'rgba({red * 255:.0f}, {green * 255:.0f}, {blue * 255:.0f}, 0.3)',
+                        name=profile.labels[key],
+                        legendgroup=f'model-{row}',
+                        legendgrouptitle_text=name,
+                        line={'color': color},
+                    ),
+                    row=row,
+                    col=1,
+                )
+            fig.update_yaxes(title_text='Volume fraction', row=row, col=1)
+        fig.update_xaxes(title_text='z (Å)', row=max(len(profiles), 1), col=1)
+        fig.update_layout(template='simple_white', margin={'l': 70, 'r': 20, 't': 30, 'b': 50})
         return fig
 
     def _fit_experiment_plotly_figure(self):

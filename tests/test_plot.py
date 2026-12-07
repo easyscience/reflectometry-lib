@@ -59,3 +59,11 @@ def test_negative_fraction_is_visible():
     profile = VolumeFractionProfile(z=z, fractions={'f': dip, 'r': 1 - dip}, labels={'f': 'film', 'r': 'rest'})
     ax = plot_volume_fraction(profile)
     assert ax.get_ylim()[0] < -0.1
+
+
+def test_over_unity_fraction_is_not_clipped():
+    z = np.linspace(-10, 30, 41)
+    bump = np.where((z > -5) & (z < 0), 1.35, 1.0)
+    profile = VolumeFractionProfile(z=z, fractions={'f': bump, 'r': 1 - bump}, labels={'f': 'film', 'r': 'rest'})
+    ax = plot_volume_fraction(profile)
+    assert ax.get_ylim()[1] >= 1.35

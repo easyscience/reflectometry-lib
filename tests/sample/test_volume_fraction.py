@@ -19,6 +19,7 @@ from easyreflectometry.sample import MaterialSolvated
 from easyreflectometry.sample import Multilayer
 from easyreflectometry.sample import RepeatingMultilayer
 from easyreflectometry.sample import Sample
+from easyreflectometry.sample import SurfactantLayer
 from easyreflectometry.sample import VolumeFractionProfile
 from easyreflectometry.sample import VolumeFractionWarning
 from easyreflectometry.sample import volume_fraction_profile
@@ -57,7 +58,7 @@ class TestComposition:
 
     def test_pure_material_layer(self):
         sample = _sample(Layer(Material(2.0, 0.0, 'Si'), 50, 2, name='film'))
-        slabs, labels = _resolve_slabs(sample)
+        slabs, labels, _ = _resolve_slabs(sample)
         assert [slab.name for slab in slabs] == ['Air', 'film', 'D2O bulk']
         assert _by_label(slabs[1].composition, labels) == {'Si': 1.0}
         assert list(labels.values()) == ['Air', 'Si', 'D2O']
@@ -66,7 +67,7 @@ class TestComposition:
         si = Material(2.07, 0.0, 'Si')
         d2o = Material(6.36, 0.0, 'D2O')
         sample = _sample(Layer(MaterialSolvated(si, d2o, 0.3), 40, 3, name='film'), back=Layer(d2o, 0, 3, name='bulk'))
-        slabs, labels = _resolve_slabs(sample)
+        slabs, labels, _ = _resolve_slabs(sample)
         composition = _by_label(slabs[1].composition, labels)
         assert composition == pytest.approx({'Si': 0.7, 'D2O': 0.3})
         # the shared D2O object is one component, present in the film and the subphase
@@ -76,7 +77,7 @@ class TestComposition:
         a = Material(1.0, 0.0, 'A')
         b = Material(5.0, 0.0, 'B')
         sample = _sample(Layer(MaterialMixture(a, b, 0.25), 20, 1, name='film'))
-        slabs, labels = _resolve_slabs(sample)
+        slabs, labels, _ = _resolve_slabs(sample)
         assert _by_label(slabs[1].composition, labels) == pytest.approx({'A': 0.75, 'B': 0.25})
 
     def test_layer_area_per_molecule(self):
@@ -85,7 +86,7 @@ class TestComposition:
         d2o = Material(6.36, 0.0, 'D2O')
         layer = LayerAreaPerMolecule('C10H18NO8P', 10.0, d2o, 0.3, 48.2, 3.0, name='heads')
         sample = _sample(layer, back=Layer(d2o, 0, 3, name='bulk'))
-        slabs, labels = _resolve_slabs(sample)
+        slabs, labels, _ = _resolve_slabs(sample)
         assert _by_label(slabs[1].composition, labels) == pytest.approx({'C10H18NO8P': 0.7, 'D2O': 0.3})
 
     def test_same_name_different_sld_stay_separate(self):
@@ -93,7 +94,7 @@ class TestComposition:
             Layer(Material(2.0, 0.0, 'poly'), 20, 1, name='a'),
             Layer(Material(4.0, 0.0, 'poly'), 20, 1, name='b'),
         )
-        _, labels = _resolve_slabs(sample)
+        _, labels, _ = _resolve_slabs(sample)
         assert list(labels.values()) == ['Air', 'poly', 'poly (2)', 'D2O']
 
     def test_equivalent_materials_merge_by_default(self):
@@ -101,9 +102,9 @@ class TestComposition:
             Layer(Material(6.36, 0.0, 'D2O'), 20, 1, name='a'),
             Layer(Material(6.36, 0.0, 'D2O'), 20, 1, name='b'),
         )
-        _, labels = _resolve_slabs(sample)
+        _, labels, _ = _resolve_slabs(sample)
         assert list(labels.values()) == ['Air', 'D2O']
-        _, labels = _resolve_slabs(sample, merge_equivalent=False)
+        _, labels, _ = _resolve_slabs(sample, merge_equivalent=False)
         assert list(labels.values()) == ['Air', 'D2O', 'D2O (2)', 'D2O (3)']
 
     def test_bilayer_heads_tails_and_solvents_merge(self):
@@ -120,7 +121,7 @@ class TestComposition:
         d2o = Material(6.36, 0.0, 'D2O')
         front = LayerAreaPerMolecule('C10H18NO8P', 10.0, d2o, 0.3, 48.2, 3.0, name='front')
         back = LayerAreaPerMolecule('C10H18NO8P', 12.0, d2o, 0.3, 48.2, 3.0, name='back')
-        _, labels = _resolve_slabs(_sample(front, back, back=Layer(d2o, 0, 3, name='bulk')))
+        _, labels, _ = _resolve_slabs(_sample(front, back, back=Layer(d2o, 0, 3, name='bulk')))
         assert list(labels.values()) == ['Air', 'C10H18NO8P', 'D2O', 'C10H18NO8P (2)']
 
     def test_repeating_multilayer_is_expanded(self):
@@ -130,7 +131,7 @@ class TestComposition:
             RepeatingMultilayer(layers, repetitions=3),
             Multilayer([Layer(Material(6.36, 0.0, 'D2O'), 0, 3, name='bulk')]),
         )
-        slabs, _ = _resolve_slabs(sample)
+        slabs, _, _ = _resolve_slabs(sample)
         assert [slab.thickness for slab in slabs] == [0, 10, 20, 10, 20, 10, 20, 0]
         assert [slab.roughness for slab in slabs] == [0, 1, 2, 1, 2, 1, 2, 3]
 
@@ -143,7 +144,7 @@ class TestComposition:
             gradient,
             Multilayer([Layer(Material(6.36, 0.0, 'D2O'), 0, 3, name='bulk')]),
         )
-        slabs, labels = _resolve_slabs(sample)
+        slabs, labels, _ = _resolve_slabs(sample)
         for index, slab in enumerate(slabs[1:-1]):
             assert _by_label(slab.composition, labels) == pytest.approx({'front': 1 - index / 5, 'back': index / 5})
 
@@ -162,7 +163,7 @@ class TestComposition:
         # Parameters forbid negative roughness, so only the thickness convention is observable here.
         front = Layer(Material(0.0, 0.0, 'Air'), 30, 0, name='Air')
         back = Layer(Material(6.36, 0.0, 'D2O'), 30, 3, name='bulk')
-        slabs, _ = _resolve_slabs(_sample(Layer(Material(2.0, 0.0, 'Si'), 50, 2, name='film'), front=front, back=back))
+        slabs, _, _ = _resolve_slabs(_sample(Layer(Material(2.0, 0.0, 'Si'), 50, 2, name='film'), front=front, back=back))
         assert [slab.thickness for slab in slabs] == [0, 50, 0]
         assert [slab.roughness for slab in slabs] == [0, 2, 3]
 
@@ -230,6 +231,50 @@ class TestProfileMaths:
         assert phi_film[index] == pytest.approx(-0.0994, abs=5e-4)
         assert profile.z[index] == pytest.approx(-2.5, abs=0.2)
         assert_allclose(profile.total, 1.0, atol=1e-12)
+
+    def test_excursions_report_both_extremes_of_each_inadmissible_component(self):
+        # Air | A 5 Å (σ 1) | B 5 Å (σ 20) | Si: a thin layer between very unequal roughnesses.
+        film = [Layer(Material(1.0, 0.0, 'A'), 5, 1.0, name='a'), Layer(Material(2.0, 0.0, 'B'), 5, 20.0, name='b')]
+        with pytest.warns(VolumeFractionWarning, match=r'outside \[0, 1\]'):
+            profile = volume_fraction_profile(_sample(*film, back=Layer(Material(2.07, 0.0, 'Si'), 0, 1.0, name='Si')))
+        excursions = {excursion.label: excursion for excursion in profile.excursions()}
+        assert set(excursions) == {'A', 'B'}
+        for label, excursion in excursions.items():
+            values = _by_label(profile)[label]
+            assert excursion.phi_min == pytest.approx(values.min())
+            assert excursion.phi_max == pytest.approx(values.max())
+            assert excursion.z_min == profile.z[np.argmin(values)]
+            assert excursion.key in profile.fractions
+        assert excursions['A'].phi_min == pytest.approx(-0.348, abs=5e-3)
+
+    def test_admissible_profile_has_no_excursions(self):
+        profile = volume_fraction_profile(_sample(Layer(Material(2.0, 0.0, 'Si'), 50, 2, name='film')))
+        assert profile.excursions() == []
+
+    def test_materials_map_each_component_to_its_first_material(self):
+        d2o_bulk = Material(6.36, 0.0, 'D2O')
+        d2o_solvent = Material(6.36, 0.0, 'D2O')
+        si = Material(2.07, 0.0, 'Si')
+        film = Layer(MaterialSolvated(si, d2o_solvent, 0.3), 40, 3, name='film')
+        profile = volume_fraction_profile(_sample(film, back=Layer(d2o_bulk, 0, 3, name='bulk')))
+        assert list(profile.materials) == list(profile.fractions)
+        by_label = {profile.labels[key]: material for key, material in profile.materials.items()}
+        assert by_label['Si'] is si
+        # the solvent comes first, so the merged D2O component is the solvent's
+        assert by_label['D2O'] is d2o_solvent
+        grouped = profile.grouped({'film': ['Si']})
+        assert grouped.materials['film'] is None
+        assert grouped.materials[profile.components[0]] is profile.materials[profile.components[0]]
+
+    def test_surfactant_layer_components_close_and_merge(self):
+        surfactant = SurfactantLayer()
+        sample = _sample(back=Layer(Material(6.36, 0.0, 'D2O'), 0, 3, name='bulk'))
+        sample = Sample(sample[0], surfactant, sample[-1])
+        profile = volume_fraction_profile(sample)
+        # the tail solvent merges with the superphase air, the head solvent with the bulk D2O
+        assert list(profile.labels.values()) == ['Air', 'C32D64', 'C10H18NO8P', 'D2O']
+        assert_allclose(profile.total, 1.0, atol=1e-12)
+        assert profile.excursions() == []
 
     def test_material_amount_is_conserved(self):
         d2o = Material(6.36, 0.0, 'D2O')
