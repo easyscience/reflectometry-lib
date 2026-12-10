@@ -1,4 +1,4 @@
-# Unreleased
+# Version 2.2.0 (10 Dec 2026)
 
 ## Data and reports
 
@@ -66,17 +66,6 @@
   without sQz next to one with it, and for an experiment moved to
   another model with `Project.set_model_for_experiment`.
 
-## Multiple contrasts
-
-- Fix: `derive_contrast` (and `Project.add_contrast`) used a
-  `ReplaceMaterial` whose replacement is of another class than the
-  material it replaces, e.g. a `MaterialDensity` for a plain `Material`.
-  Before, the replacement was dropped without an error: the contrast got
-  a default `Material` whose SLD was tied to the replaced one, so it
-  stayed the reference contrast. `references.rebuild` now raises
-  `ValueError` when a kept child cannot be placed in the copy, instead
-  of building a default object in its place.
-
 ## Samples
 
 - New: `VolumeFractionProfile.materials` maps each component to the
@@ -99,6 +88,22 @@
   layer's material, so editing the layer moves the gradient. A gradient
   as the first or last stack item raises `ValueError`; the ambient and
   the substrate must be plain layers.
+
+# Version 2.1.0 (1 Dec 2026)
+
+## Multiple contrasts
+
+- Fix: `derive_contrast` (and `Project.add_contrast`) used a
+  `ReplaceMaterial` whose replacement is of another class than the
+  material it replaces, e.g. a `MaterialDensity` for a plain `Material`.
+  Before, the replacement was dropped without an error: the contrast got
+  a default `Material` whose SLD was tied to the replaced one, so it
+  stayed the reference contrast. `references.rebuild` now raises
+  `ValueError` when a kept child cannot be placed in the copy, instead
+  of building a default object in its place.
+
+## Samples
+
 - Behaviour change: `Project.replace_models_from_orso` names the new
   model after the sample (`model.name`, e.g. the ORSO file's sample
   name) instead of storing that name in
