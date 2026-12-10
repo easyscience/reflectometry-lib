@@ -141,6 +141,7 @@ from easyreflectometry.plot import plot_volume_fraction
 
 profile = sample.volume_fraction_profile()  # no calculator needed
 print(profile.labels)                       # component key -> label
+print(profile.materials)                    # component key -> its material
 plot_volume_fraction(profile)               # one filled trace per component
 
 # Presentation grouping: merge and rename traces
@@ -149,7 +150,9 @@ plot_volume_fraction(grouped, style='line')
 ```
 
 `Project.volume_fraction_data_for_model_at_index` returns the same
-profiles as `DataSet1D` objects for use in a GUI or a report.
+profiles as `DataSet1D` objects for use in a GUI or a report. The
+summary report (`Summary`) has a volume fraction figure with one panel
+per model.
 
 How it is built:
 
@@ -186,8 +189,11 @@ Caveats worth knowing:
 - Fractions sum to one but need not stay within `[0, 1]`: with very
   different roughness on the two sides of a thin layer a fraction dips
   below zero. The values are reported unchanged, a
-  `VolumeFractionWarning` says where, and the plot shows the dip. The
-  remedy is in the roughness parameters, not in the plot.
+  `VolumeFractionWarning` says where, and the plot shows the dip.
+  `profile.excursions()` lists the same components, with their lowest
+  and highest fraction and where they are, for a program that reports
+  them itself. The remedy is in the roughness parameters, not in the
+  plot.
 - A `solvent_fraction` may describe lateral patchiness rather than
   solvation; the in-plane average is drawn either way.
 - For a `LayerAreaPerMolecule` the fractions are those of the current

@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import os
+from importlib.metadata import version
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -70,6 +71,17 @@ class TestSummary:
         # Expect
         assert 'figures result html' in result
 
+    def test_each_section_is_a_table_of_its_own(self, project: Project) -> None:
+        # A long project description must not widen the columns of the parameter table
+        html = Summary(project).compile_html_summary()
+
+        tables = [chunk.split('</table>')[0] for chunk in html.split('<table>')[1:]]
+        [project_table] = [table for table in tables if 'Description' in table]
+        [sample_table] = [table for table in tables if '>Unit</th>' in table]
+        assert project_table is not sample_table
+        assert 'Description' not in sample_table
+        assert 'Calculation engine' not in sample_table
+
     def test_save_html_summary(self, project: Project, tmp_path) -> None:
         # When
         summary = Summary(project)
@@ -108,6 +120,15 @@ class TestSummary:
         # Expect
         assert 'DefaultEasyReflectometryProject' in html
         assert 'Reflectometry, 1D' in html
+        assert 'Report created' in html
+        assert 'report_created' not in html
+        assert f'easyreflectometry {version("easyreflectometry")}' in html
+        assert f'easyscience {version("easyscience")}' in html
+
+    def test_an_application_lists_itself_first(self, project: Project) -> None:
+        html = Summary(project, software={'EasyReflectometry app': '1.7.0'})._project_information_section()
+
+        assert f'EasyReflectometry app 1.7.0, easyreflectometry {version("easyreflectometry")}' in html
 
     def test_sample_section(self, project: Project) -> None:
         # When
@@ -140,6 +161,9 @@ class TestSummary:
         assert 'Example data file from refnx docs' in html
         assert 'No. of data points' in html
         assert '408' in html
+        # The file name, not the folders it came from
+        assert '<td>example.ort</td>' in html
+        assert PATH_STATIC not in html
         assert 'Resolution function' in html
         assert 'Pointwise' in html
 
@@ -208,7 +232,7 @@ class TestSummary:
         html = summary._refinement_section()
 
         # Expect
-        assert 'refnx' in html
+        assert f'refnx (v{version("refnx")})' in html
         assert 'LMFit_leastsq' in html
         assert 'No. of parameters (all models):' in html
         assert 'No. of fixed parameters (all models):' in html
@@ -249,6 +273,7 @@ class TestSummary:
         summary = Summary(project)
         summary.save_sld_plot = MagicMock()
         summary.save_fit_experiment_plot = MagicMock()
+        summary.save_volume_fraction_plot = MagicMock()
 
         # Then
         html = summary._figures_section(interactive=False)
@@ -256,8 +281,10 @@ class TestSummary:
         # Expect
         summary.save_sld_plot.assert_called_once()
         summary.save_fit_experiment_plot.assert_called_once()
+        summary.save_volume_fraction_plot.assert_called_once()
         assert 'sld_plot' in html
         assert 'fit_experiment_plot' in html
+        assert 'volume_fraction_plot.jpg' in html
 
     def test_figures_section_interactive(self, project: Project) -> None:
         # When
@@ -272,8 +299,8 @@ class TestSummary:
         # Interactive figures must not fall back to the static image plots.
         summary.save_sld_plot.assert_not_called()
         summary.save_fit_experiment_plot.assert_not_called()
-        # Two interactive plotly charts with the library embedded inline once.
-        assert html.count('class="plotly-graph-div"') == 2
+        # Three interactive plotly charts with the library embedded inline once.
+        assert html.count('class="plotly-graph-div"') == 3
         assert 'Plotly.newPlot' in html
 
 
@@ -454,6 +481,19 @@ class TestSummaryMultipleExperiments:
         assert [entry.color for entry in series] == [model.color for model in contrasts.models]
         assert [trace.name for trace in figure.data] == names
 
+    def test_one_volume_fraction_panel_per_model(self, contrasts: Project) -> None:
+        # When
+        figure = Summary(contrasts)._volume_fraction_plotly_figure()
+
+        # Then Expect: a titled panel per model, each component filled down to zero
+        names = [model.name for model in contrasts.models]
+        assert [annotation.text for annotation in figure.layout.annotations] == names
+        assert {trace.legendgrouptitle.text for trace in figure.data} == set(names)
+        assert all(trace.fill == 'tozeroy' for trace in figure.data)
+        for index, model in enumerate(contrasts.models):
+            labels = [trace.name for trace in figure.data if trace.legendgroup == f'model-{index + 1}']
+            assert labels == list(model.sample.volume_fraction_profile().labels.values())
+
     def test_interactive_reflectivity_figure_shifts_every_experiment(self, contrasts: Project) -> None:
         # When
         figure = Summary(contrasts)._fit_experiment_plotly_figure()
@@ -474,10 +514,12 @@ class TestSummaryMultipleExperiments:
         # Then
         summary.save_fit_experiment_plot(tmp_path / 'reflectivity.png')
         summary.save_sld_plot(tmp_path / 'sld.png')
+        summary.save_volume_fraction_plot(tmp_path / 'volume_fraction.png')
 
         # Expect
         assert (tmp_path / 'reflectivity.png').exists()
         assert (tmp_path / 'sld.png').exists()
+        assert (tmp_path / 'volume_fraction.png').exists()
 
 
 class TestSummarySharedParameters:

@@ -99,9 +99,16 @@ def derive_contrast(
         :class:`LayerAreaPerMolecule` nor a :class:`MaterialDensity`.
     """
     substitutions = list(substitutions or [])
+    _validate_substitutions(reference, substitutions)
     swaps = {id(item.old): item.new for item in substitutions if isinstance(item, ReplaceMaterial)}
-    formulas = {id(item.target): item for item in substitutions if isinstance(item, ReplaceFormula)}
-    targets = set(swaps) | set(formulas)
+    formulas = {id(item.target): item.formula for item in substitutions if isinstance(item, ReplaceFormula)}
+    assemblies = [_derive_assembly(assembly, swaps, formulas) for assembly in reference.sample]
+    return _contrast_model(reference, name, assemblies)
+
+
+def _validate_substitutions(reference: Model, substitutions: list) -> None:
+    """Raise :class:`UnsupportedSubstitution` for the first substitution :func:`derive_contrast`
+    cannot carry out, before anything is built."""
     # What may be substituted is decided once, in substitution_candidates: a material a
     # LayerAreaPerMolecule builds for itself is rebuilt from the formula, so replacing it
     # would do nothing.
@@ -113,41 +120,52 @@ def derive_contrast(
         target = item.old if isinstance(item, ReplaceMaterial) else item.target
         if id(target) not in in_reference:
             raise UnsupportedSubstitution(f"'{getattr(target, 'name', target)}' is not part of '{reference.name}'.")
-        if isinstance(item, ReplaceMaterial):
-            if id(target) not in replaceable:
-                raise UnsupportedSubstitution(
-                    f"'{target.name}' is built by a layer from its chemical formula; use ReplaceFormula on that layer."
-                )
-        else:
+        if isinstance(item, ReplaceMaterial) and id(target) not in replaceable:
+            raise UnsupportedSubstitution(
+                f"'{target.name}' is built by a layer from its chemical formula; use ReplaceFormula on that layer."
+            )
+        if isinstance(item, ReplaceFormula):
             if id(target) not in reformulable:
                 raise UnsupportedSubstitution(f"'{target.name}' has no chemical formula to replace.")
             _check_formula(item.formula)
 
-    assemblies = []
-    for assembly in reference.sample:
-        if not any(id(obj) in targets for obj in _objects(assembly)):
-            assemblies.append(assembly)
-            continue
-        copy = references.rebuild(assembly, kept_children(assembly, swaps, targets))
-        corresponding = _corresponding_objects(assembly, copy)
-        excluded = {id(parameter) for new in swaps.values() for parameter in new.get_all_parameters()}
-        for target_id, item in formulas.items():
-            if target_id in corresponding:
-                target_copy = corresponding[target_id]
-                if isinstance(target_copy, LayerAreaPerMolecule):
-                    target_copy.molecular_formula = item.formula
-                else:
-                    target_copy.chemical_structure = item.formula
-                    excluded |= {id(target_copy.scattering_length_real), id(target_copy.scattering_length_imag)}
-        tie_corresponding(copy, assembly, excluded)
-        assemblies.append(copy)
 
+def _derive_assembly(assembly: Any, swaps: dict[int, Any], formulas: dict[int, str]) -> Any:
+    """`assembly` itself if no substitution touches it, otherwise a copy tied back to it."""
+    targets = swaps.keys() | formulas.keys()
+    if not any(id(obj) in targets for obj in _objects(assembly)):
+        return assembly
+    copy = references.rebuild(assembly, kept_children(assembly, swaps, targets))
+    corresponding = _corresponding_objects(assembly, copy)
+    excluded = {id(parameter) for new in swaps.values() for parameter in new.get_all_parameters()}
+    for target_id, formula in formulas.items():
+        if target_id in corresponding:
+            excluded |= _reformulate(corresponding[target_id], formula)
+    tie_corresponding(copy, assembly, excluded)
+    return copy
+
+
+def _reformulate(target: Union[LayerAreaPerMolecule, MaterialDensity], formula: str) -> set[int]:
+    """Give `target` `formula`; return the ids of its parameters that must stay untied."""
+    if isinstance(target, LayerAreaPerMolecule):
+        target.molecular_formula = formula
+        return set()
+    target.chemical_structure = formula
+    return {id(target.scattering_length_real), id(target.scattering_length_imag)}
+
+
+#: Model settings a contrast copies by value and keeps independent.
+_PER_CONTRAST_SETTINGS = ('scale', 'background', 'guide_field_angle', 'applied_field')
+
+
+def _contrast_model(reference: Model, name: str, assemblies: list) -> Model:
+    """A model of `assemblies` with a copy of `reference`'s resolution and per-contrast settings."""
     model = Model(
         sample=Sample(*assemblies),
         name=name,
         resolution_function=ResolutionFunction.from_dict(reference.resolution_function.as_dict()),
     )
-    for attribute in ('scale', 'background', 'guide_field_angle', 'applied_field'):
+    for attribute in _PER_CONTRAST_SETTINGS:
         restore(getattr(model, attribute), snapshot(getattr(reference, attribute)))
     return model
 

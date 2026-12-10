@@ -18,8 +18,10 @@ and with sub-stack repetitions mapped to
 :class:`~easyreflectometry.sample.assemblies.repeating_multilayer.RepeatingMultilayer`.
 """
 
+import itertools
 import logging
 import math
+import sys
 import warnings
 from typing import List
 from typing import Optional
@@ -28,6 +30,7 @@ from typing import Union
 import numpy as np
 import scipp as sc
 from orsopy.fileio import Header
+from orsopy.fileio import model_complex
 from orsopy.fileio import model_language
 from orsopy.fileio import orso
 from orsopy.fileio.base import Column
@@ -47,12 +50,28 @@ from .sample.elements.layers.layer_magnetism import LayerMagnetism
 from .sample.elements.materials.material import Material
 from .sample.elements.materials.material_density import MaterialDensity
 from .sample.elements.materials.material_magnetic import MaterialMagnetic
+from .sample.elements.materials.material_mixture import MaterialMixture
 from .special.calculations import MAGNETIC_SCATTERING_LENGTH
 from .special.calculations import mass_density_from_number_density
 from .special.calculations import molecular_weight
 
 # Set up logging
 logger = logging.getLogger(__name__)
+
+
+def _warn(message: str) -> None:
+    """Issue a UserWarning attributed to the first caller outside this module.
+
+    The ORSO import and export paths reach a warning through varying numbers
+    of helpers, so a fixed ``stacklevel`` would point inside this module.
+    """
+    frame = sys._getframe(1)
+    stacklevel = 2
+    while frame is not None and frame.f_globals.get('__name__') == __name__:
+        frame = frame.f_back
+        stacklevel += 1
+    warnings.warn(message, UserWarning, stacklevel=stacklevel)
+
 
 # Mirrors resolution_functions.SIGMA_TO_FWHM; kept local to avoid importing the
 # model package from this low-level module (data <-> model import cycle).
@@ -237,11 +256,9 @@ def _validate_columns(columns, dataset_label) -> None:
     expected = ('Qz', 'R', 'R', 'Qz')
     for position, expected_name in enumerate(expected):
         if position >= len(columns):
-            warnings.warn(
+            _warn(
                 f'ORSO dataset {dataset_label!r} declares only {len(columns)} columns; the specification '
-                f'requires Qz, R, sR, sQz (nan-filled when unknown). Missing error columns are treated as absent.',
-                UserWarning,
-                stacklevel=3,
+                f'requires Qz, R, sR, sQz (nan-filled when unknown). Missing error columns are treated as absent.'
             )
             return
         column = columns[position]
@@ -250,12 +267,10 @@ def _validate_columns(columns, dataset_label) -> None:
         if position >= 2 and isinstance(name, str) and name.startswith('s'):
             name = name[1:]
         if name != expected_name:
-            warnings.warn(
+            _warn(
                 f'ORSO dataset {dataset_label!r} columns do not follow the specified order '
                 f'(Qz, R, sR, sQz): column {position} is {name!r}. Data is read by position '
-                f'and may be misinterpreted.',
-                UserWarning,
-                stacklevel=3,
+                f'and may be misinterpreted.'
             )
             return
 
@@ -266,11 +281,9 @@ def _q_unit_scale(column, dataset_label) -> float:
     try:
         return _Q_UNIT_TO_INV_ANGSTROM[unit]
     except KeyError:
-        warnings.warn(
+        _warn(
             f'ORSO dataset {dataset_label!r} declares Qz unit {unit!r}; expected 1/angstrom or 1/nm. '
-            f'Values are used as-is (assumed 1/angstrom).',
-            UserWarning,
-            stacklevel=3,
+            f'Values are used as-is (assumed 1/angstrom).'
         )
         return 1.0
 
@@ -306,11 +319,9 @@ def _clean_sqz(sqz: Optional[np.ndarray], dataset_label) -> Optional[np.ndarray]
         return sqz
     if nan_mask.all():
         return None
-    warnings.warn(
+    _warn(
         f'ORSO dataset {dataset_label!r}: {nan_mask.sum()} of {sqz.size} sQz values are nan; '
-        f'they are filled by interpolating the resolution over the valid points.',
-        UserWarning,
-        stacklevel=3,
+        f'they are filled by interpolating the resolution over the valid points.'
     )
     valid = ~nan_mask
     indices = np.arange(sqz.size)
@@ -332,11 +343,9 @@ def _clean_sr(sr: Optional[np.ndarray], dataset_label) -> Optional[np.ndarray]:
     if nan_mask.all() and sr.size:
         return None
     if nan_mask.any():
-        warnings.warn(
+        _warn(
             f'ORSO dataset {dataset_label!r}: {nan_mask.sum()} of {sr.size} sR values are nan; '
-            f'these points carry no uncertainty and will degrade fit weighting.',
-            UserWarning,
-            stacklevel=3,
+            f'these points carry no uncertainty and will degrade fit weighting.'
         )
     return sr
 
@@ -416,11 +425,7 @@ def _length_to_angstrom(value) -> float:
     try:
         factor = _LENGTH_UNIT_TO_ANGSTROM[unit]
     except KeyError:
-        warnings.warn(
-            f'Unknown ORSO length unit {unit!r}; value used as angstrom.',
-            UserWarning,
-            stacklevel=4,
-        )
+        _warn(f'Unknown ORSO length unit {unit!r}; value used as angstrom.')
         factor = 1.0
     return float(magnitude) * factor
 
@@ -458,36 +463,52 @@ def load_orso_model(orso_data) -> Sample:
     """
     sample_model = orso_data[0].info.data_source.sample.model
     if sample_model is None:
-        warnings.warn(
-            'ORSO file does not contain a sample model definition. Only experimental data can be loaded from this file.',
-            UserWarning,
-            stacklevel=2,
-        )
+        _warn('ORSO file does not contain a sample model definition. Only experimental data can be loaded from this file.')
         return None
+    orso_blocks = _resolve_orso_blocks(_as_sample_model(sample_model))
+    logger.debug(f'Resolved blocks: {orso_blocks}')
+
+    # Converted in stack order: ambient, substrate, then the middle. The
+    # materials of the plain layers, by model-language material, are kept: a
+    # gradient block mixes these instead of converting its end materials again.
+    converted_materials = {}
+    superphase = _superphase_assembly(orso_blocks[0], converted_materials)
+    subphase = _subphase_assembly(orso_blocks[-1], converted_materials)
+    middle_assemblies = _middle_assemblies(orso_blocks[1:-1], converted_materials)
+    sample_name = orso_data[0].info.data_source.sample.name or 'ORSO Sample'
+    return Sample(superphase, *middle_assemblies, subphase, name=sample_name)
+
+
+def _as_sample_model(sample_model) -> model_language.SampleModel:
+    """`sample_model` as a :class:`model_language.SampleModel`, with every definition it carries."""
     if isinstance(sample_model, model_language.SampleModel):
         # Use the file's model as parsed: rebuilding it from `stack` and
         # `layers` alone (as done previously) silently dropped the
         # `materials` / `sub_stacks` / `composits` definitions, so named
         # materials could not be resolved and their SLDs read as 0.
-        orso_sample = sample_model
-    else:
-        stack_str = sample_model.stack
-        layers_dict = sample_model.layers if hasattr(sample_model, 'layers') else None
-        orso_sample = model_language.SampleModel(
-            stack=stack_str,
-            layers=layers_dict,
-            materials=getattr(sample_model, 'materials', None),
-            sub_stacks=getattr(sample_model, 'sub_stacks', None),
-            composits=getattr(sample_model, 'composits', None),
-            globals=getattr(sample_model, 'globals', None),
-        )
+        return sample_model
+    return model_language.SampleModel(
+        stack=sample_model.stack,
+        layers=getattr(sample_model, 'layers', None),
+        materials=getattr(sample_model, 'materials', None),
+        sub_stacks=getattr(sample_model, 'sub_stacks', None),
+        composits=getattr(sample_model, 'composits', None),
+        globals=getattr(sample_model, 'globals', None),
+    )
 
+
+def _resolve_orso_blocks(orso_sample: model_language.SampleModel) -> list:
+    """The stack of `orso_sample` as plain layers and sub-stacks, ambient and substrate plain.
+
+    Raises
+    ------
+    ValueError :
+        If the stack does not resolve or has fewer than 2 layers.
+    """
     # Resolve the original model (globals/materials/sub_stacks intact) at the
     # stack level: resolve_stack() keeps SubStack objects (and with them the
     # repetition counts) that resolve_to_layers()/resolve_to_blocks() flatten.
     orso_blocks = orso_sample.resolve_stack()
-
-    # Handle case where layers are not resolved correctly
     if not orso_blocks:
         raise ValueError('Could not resolve ORSO layers.')
 
@@ -495,69 +516,90 @@ def load_orso_model(orso_data) -> Sample:
     # resolve_to_layers() would have done); a failure is warned about instead
     # of silently re-resolving the whole stack a different way.
     for block in orso_blocks:
-        if isinstance(block, model_language.Layer):
+        if _is_plain_layer(block):
             _generate_layer_material(block)
 
-    # The ambient (first) and substrate (last) entries must be plain layers;
-    # flatten pathological edge sub-stacks.
-    if not isinstance(orso_blocks[0], model_language.Layer):
-        warnings.warn('First ORSO stack item is a sub-stack; its layers are used directly.', UserWarning, stacklevel=2)
-        orso_blocks = list(orso_blocks[0].resolve_to_layers()) + orso_blocks[1:]
-    if not isinstance(orso_blocks[-1], model_language.Layer):
-        warnings.warn('Last ORSO stack item is a sub-stack; its layers are used directly.', UserWarning, stacklevel=2)
-        orso_blocks = orso_blocks[:-1] + list(orso_blocks[-1].resolve_to_layers())
-
-    total_layers = sum(1 if isinstance(block, model_language.Layer) else max(len(block.sequence), 1) for block in orso_blocks)
+    orso_blocks = _flatten_edge_substacks(orso_blocks)
+    total_layers = sum(
+        max(len(block.sequence), 1) if isinstance(block, model_language.SubStack) else 1 for block in orso_blocks
+    )
     if total_layers < 2:
         raise ValueError('ORSO stack must contain at least 2 layers (superphase and subphase).')
+    return orso_blocks
 
-    logger.debug(f'Resolved blocks: {orso_blocks}')
 
-    # Create Superphase from first layer (thickness=0, roughness=0, both fixed)
-    superphase_layer = _convert_orso_layer_to_erl(orso_blocks[0])
-    superphase_layer.thickness.value = 0.0
-    superphase_layer.roughness.value = 0.0
-    superphase_layer.thickness.fixed = True
-    superphase_layer.roughness.fixed = True
-    superphase = Multilayer(superphase_layer, name='Superphase')
+def _flatten_edge_substacks(orso_blocks: list) -> list:
+    """The ambient (first) and substrate (last) entries must be plain layers;
+    flatten pathological edge sub-stacks (warned about at the caller of :func:`load_orso_model`).
+    A function block (a gradient) cannot be an ambient or a substrate."""
+    for edge, block in (('first', orso_blocks[0]), ('last', orso_blocks[-1])):
+        if _is_function_block(block):
+            raise ValueError(
+                f'The {edge} ORSO stack item is a {type(block).__name__} block; '
+                'the ambient and the substrate must be plain layers.'
+            )
+    if not _is_plain_layer(orso_blocks[0]):
+        _warn('First ORSO stack item is a sub-stack; its layers are used directly.')
+        orso_blocks = list(orso_blocks[0].resolve_to_layers()) + orso_blocks[1:]
+    if not _is_plain_layer(orso_blocks[-1]):
+        _warn('Last ORSO stack item is a sub-stack; its layers are used directly.')
+        orso_blocks = orso_blocks[:-1] + list(orso_blocks[-1].resolve_to_layers())
+    return orso_blocks
 
-    # Create Subphase from last layer (thickness=0 fixed, roughness enabled)
-    subphase_layer = _convert_orso_layer_to_erl(orso_blocks[-1])
-    subphase_layer.thickness.value = 0.0
-    subphase_layer.thickness.fixed = True
-    subphase_layer.roughness.fixed = False
-    subphase = Multilayer(subphase_layer, name='Subphase')
 
-    # Middle blocks: consecutive plain layers group into one Multilayer;
-    # sub-stacks become their own (repeating) assemblies.
-    middle_assemblies = []
-    pending_layers = []
+def _is_plain_layer(block) -> bool:
+    return isinstance(block, model_language.Layer)
 
-    def flush_pending():
-        if pending_layers:
-            middle_assemblies.append(Multilayer(list(pending_layers), name='Loaded layer'))
-            pending_layers.clear()
 
-    for block in orso_blocks[1:-1]:
-        if isinstance(block, model_language.Layer):
-            pending_layers.append(_convert_orso_layer_to_erl(block))
+def _convert_plain_layer(block, converted_materials: dict) -> Layer:
+    """Convert a plain layer, recording its material in *converted_materials*
+    (by model-language material) for the gradient blocks to mix."""
+    layer = _convert_orso_layer_to_erl(block)
+    converted_materials.setdefault(id(block.material), layer.material)
+    return layer
+
+
+def _superphase_assembly(block, converted_materials: dict) -> Multilayer:
+    """The ambient assembly: thickness and roughness 0, both fixed."""
+    layer = _convert_plain_layer(block, converted_materials)
+    layer.thickness.value = 0.0
+    layer.roughness.value = 0.0
+    layer.thickness.fixed = True
+    layer.roughness.fixed = True
+    return Multilayer(layer, name='Superphase')
+
+
+def _subphase_assembly(block, converted_materials: dict) -> Multilayer:
+    """The substrate assembly: thickness 0 and fixed, roughness free."""
+    layer = _convert_plain_layer(block, converted_materials)
+    layer.thickness.value = 0.0
+    layer.thickness.fixed = True
+    layer.roughness.fixed = False
+    return Multilayer(layer, name='Subphase')
+
+
+def _middle_assemblies(orso_blocks: list, converted_materials: dict) -> list[Multilayer]:
+    """Consecutive plain layers group into one 'Loaded layer' Multilayer;
+    sub-stacks become their own (repeating) assemblies and gradient blocks
+    multilayers of mixture slices."""
+    assemblies = []
+    for plain, run in itertools.groupby(orso_blocks, key=_is_plain_layer):
+        if plain:
+            layers = [_convert_plain_layer(block, converted_materials) for block in run]
+            assemblies.append(Multilayer(layers, name='Loaded layer'))
         else:
-            flush_pending()
-            middle_assemblies.append(_convert_orso_substack_to_erl(block))
-    flush_pending()
-
+            # A gradient is converted once every plain layer is, see `converted_materials`.
+            assemblies.extend(block if _is_function_block(block) else _convert_orso_substack_to_erl(block) for block in run)
+    assemblies = [
+        _convert_orso_function_block_to_erl(assembly, converted_materials) if _is_function_block(assembly) else assembly
+        for assembly in assemblies
+    ]
     # Keep the historic single-group name; disambiguate multiple plain groups.
-    plain_groups = [a for a in middle_assemblies if a.name == 'Loaded layer']
+    plain_groups = [assembly for assembly in assemblies if assembly.name == 'Loaded layer']
     if len(plain_groups) > 1:
         for k, assembly in enumerate(plain_groups):
             assembly.name = f'Loaded layer {k}'
-
-    # Create Sample from the file
-    sample_info = orso_data[0].info.data_source.sample
-    sample_name = sample_info.name if sample_info.name else 'ORSO Sample'
-
-    sample = Sample(superphase, *middle_assemblies, subphase, name=sample_name)
-    return sample
+    return assemblies
 
 
 def _generate_layer_material(orso_layer) -> None:
@@ -572,42 +614,90 @@ def _generate_layer_material(orso_layer) -> None:
             orso_layer.generate_material()
         orso_layer.material.generate_density()
     except Exception as e:
-        warnings.warn(
-            f'Could not resolve material for ORSO layer {getattr(orso_layer, "original_name", None) or orso_layer!r}: {e}',
-            UserWarning,
-            stacklevel=3,
-        )
+        _warn(f'Could not resolve material for ORSO layer {getattr(orso_layer, "original_name", None) or orso_layer!r}: {e}')
 
 
 def _convert_orso_substack_to_erl(block) -> Multilayer:
     """Convert an ORSO SubStack block into a (repeating) multilayer assembly."""
     repetitions = int(getattr(block, 'repetitions', 1) or 1)
+    erl_layers = [_convert_orso_layer_to_erl(orso_layer) for orso_layer in _substack_period(block)]
+    name = getattr(block, 'original_name', None) or 'Multilayer'
+    if repetitions <= 1:
+        return Multilayer(erl_layers, name=name)
+    if any(layer.magnetism is not None for layer in erl_layers):
+        _warn(f'Sub-stack "{name}" repeats magnetic layers; refl1d cannot calculate magnetism inside a repeating multilayer.')
+    return RepeatingMultilayer(erl_layers, repetitions=repetitions, name=name)
+
+
+def _substack_period(block) -> list:
+    """The ORSO layers of one period of a sub-stack (its raw layer sequence if it does not resolve)."""
     # SubStack.resolve_to_layers() returns layers * repetitions; resolve one
     # period by temporarily neutralizing the repetition count.
     original_repetitions = block.repetitions
     try:
         block.repetitions = 1
-        period = block.resolve_to_layers()
+        return block.resolve_to_layers()
     except Exception as e:
-        warnings.warn(
-            f'Could not fully resolve ORSO sub-stack ({e}); using its raw layer sequence.',
-            UserWarning,
-            stacklevel=3,
-        )
-        period = [item for item in block.sequence if isinstance(item, model_language.Layer)]
+        _warn(f'Could not fully resolve ORSO sub-stack ({e}); using its raw layer sequence.')
+        return [item for item in block.sequence if _is_plain_layer(item)]
     finally:
         block.repetitions = original_repetitions
-    erl_layers = [_convert_orso_layer_to_erl(orso_layer) for orso_layer in period]
-    name = getattr(block, 'original_name', None) or 'Multilayer'
-    if repetitions > 1 and any(layer.magnetism is not None for layer in erl_layers):
-        warnings.warn(
-            f'Sub-stack "{name}" repeats magnetic layers; refl1d cannot calculate magnetism inside a repeating multilayer.',
-            UserWarning,
-            stacklevel=3,
+
+
+def _is_function_block(block) -> bool:
+    """Whether *block* is a model-language gradient between two materials (``FunctionTwoElements``)."""
+    return isinstance(block, model_complex.FunctionTwoElements)
+
+
+def _convert_orso_function_block_to_erl(block, converted_materials: Optional[dict] = None) -> Multilayer:
+    """Convert a ``FunctionTwoElements`` gradient into a multilayer of mixture slices.
+
+    orsopy slices the block (``slice_resolution``) and evaluates its function
+    for the fraction of ``material2`` in each slice. Each slice becomes a
+    :class:`MaterialMixture` of the two end materials with that fraction
+    (fixed), so the end materials stay editable and every slice follows them.
+    An end material that a plain layer of the stack already uses (by
+    model-language material, in *converted_materials*) is that layer's
+    material, so editing the layer moves the gradient as well. orsopy's own
+    slice materials are not used: their SLD needs ``pint``, and they would
+    lose the link to the end materials.
+    """
+    converted_materials = {} if converted_materials is None else converted_materials
+    name = getattr(block, 'original_name', None) or 'Gradient'
+    slices = block.resolve_to_layers()
+    end_materials = []
+    for key, orso_material in zip((block.material1, block.material2), block._materials):
+        if isinstance(orso_material, model_language.Layer):
+            orso_material = orso_material.material
+        if id(orso_material) in converted_materials:
+            end_materials.append(converted_materials[id(orso_material)])
+            continue
+        try:
+            orso_material.generate_density()
+        except Exception as e:
+            _warn(f'Could not resolve material "{key}" of ORSO block "{name}": {e}')
+        material, rho_m = _convert_orso_material_to_erl(orso_material, key)
+        if rho_m is not None:
+            _warn(f'The magnetic moment of "{key}" in ORSO block "{name}" is not imported: gradient slices are not magnetic.')
+        end_materials.append(material)
+
+    layers = []
+    for index, orso_slice in enumerate(slices, start=1):
+        composition = orso_slice.material.composition
+        fraction = composition.get(block.material2, 0.0) if block.material1 != block.material2 else 0.0
+        mixture = MaterialMixture(
+            material_a=end_materials[0], material_b=end_materials[1], fraction=fraction, name=f'{name} slice {index}'
         )
-    if repetitions > 1:
-        return RepeatingMultilayer(erl_layers, repetitions=repetitions, name=name)
-    return Multilayer(erl_layers, name=name)
+        mixture.fraction.fixed = True
+        layers.append(
+            Layer(
+                material=mixture,
+                thickness=_length_to_angstrom(orso_slice.thickness),
+                roughness=_length_to_angstrom(orso_slice.roughness),
+                name=f'{name} slice {index}',
+            )
+        )
+    return Multilayer(layers, name=name)
 
 
 def _convert_orso_layer_to_erl(layer):
@@ -658,47 +748,57 @@ def _convert_orso_material_to_erl(material, material_name) -> tuple:
     """
     name = material_name
     formula = getattr(material, 'formula', None) or name
+    weight = _formula_weight(formula)
+    mass_density, number_density, moment = _orso_material_quantities(material, name, weight)
+    if mass_density is not None and weight is not None and (material.sld is None or moment is not None):
+        return _density_defined_material(material, name, formula, mass_density, moment), None
+    return _sld_defined_material(material, name, number_density, moment)
+
+
+def _orso_material_quantities(material, name: str, weight: Optional[float]) -> tuple:
+    """``(mass_density, number_density, moment)`` of an ORSO material in internal units, None where absent.
+
+    With a formula `weight`, a missing mass density is computed from the
+    number density; when both are given and disagree the mass density wins.
+    """
     mass_density = _orso_quantity(material.mass_density, _MASS_DENSITY_UNIT_TO_G_CM3, 'mass density', name)
     number_density = _orso_quantity(material.number_density, _NUMBER_DENSITY_UNIT_TO_INV_ANGSTROM3, 'number density', name)
     moment = _orso_quantity(material.magnetic_moment, _MAGNETIC_MOMENT_UNIT_TO_MUB, 'magnetic moment', name)
     if material.relative_density not in (None, 1.0):
-        warnings.warn(
-            f'ORSO relative_density of "{name}" is not applied; its densities are used as given.',
-            UserWarning,
-            stacklevel=4,
-        )
+        _warn(f'ORSO relative_density of "{name}" is not applied; its densities are used as given.')
+    if weight is None or number_density is None:
+        return mass_density, number_density, moment
+    from_number_density = mass_density_from_number_density(number_density, weight)
+    if mass_density is None:
+        mass_density = from_number_density
+    elif not math.isclose(mass_density, from_number_density, rel_tol=0.01):
+        _warn(f'ORSO mass and number density of "{name}" disagree; the mass density is used.')
+    return mass_density, number_density, moment
 
-    weight = _formula_weight(formula)
-    if weight is not None and number_density is not None:
-        from_number_density = mass_density_from_number_density(number_density, weight)
-        if mass_density is None:
-            mass_density = from_number_density
-        elif not math.isclose(mass_density, from_number_density, rel_tol=0.01):
-            warnings.warn(
-                f'ORSO mass and number density of "{name}" disagree; the mass density is used.',
-                UserWarning,
-                stacklevel=4,
-            )
 
-    if mass_density is not None and weight is not None and (material.sld is None or moment is not None):
-        if moment is None:
-            erl_material = MaterialDensity(chemical_structure=formula, density=mass_density, name=name)
-        else:
-            erl_material = MaterialMagnetic(chemical_structure=formula, density=mass_density, magnetic_moment=moment, name=name)
-        if material.sld is not None:
-            erl_material.sld_coupled = False
-            erl_material.sld.value, erl_material.isld.value = _get_sld_values(material, name)
-        return erl_material, None
+def _density_defined_material(material, name: str, formula: str, mass_density: float, moment: Optional[float]):
+    """A :class:`MaterialDensity`, or a :class:`MaterialMagnetic` with a moment; an
+    explicit ORSO SLD decouples the nuclear SLD from the formula and overrides it."""
+    if moment is None:
+        erl_material = MaterialDensity(chemical_structure=formula, density=mass_density, name=name)
+    else:
+        erl_material = MaterialMagnetic(chemical_structure=formula, density=mass_density, magnetic_moment=moment, name=name)
+    if material.sld is not None:
+        erl_material.sld_coupled = False
+        erl_material.sld.value, erl_material.isld.value = _get_sld_values(material, name)
+    return erl_material
 
+
+def _sld_defined_material(material, name: str, number_density: Optional[float], moment: Optional[float]) -> tuple:
+    """An SLD :class:`Material` and the magnetic SLD its moment gives the layer (None without
+    a moment, or without the number density needed to convert it)."""
     m_sld, m_isld = _get_sld_values(material, name)
     erl_material = Material(sld=m_sld, isld=m_isld, name=name)
     if moment is None:
         return erl_material, None
     if number_density is None:
-        warnings.warn(
-            f'Magnetic moment of "{name}" not imported: it needs a number density, or a mass density with a chemical formula.',
-            UserWarning,
-            stacklevel=4,
+        _warn(
+            f'Magnetic moment of "{name}" not imported: it needs a number density, or a mass density with a chemical formula.'
         )
         return erl_material, None
     return erl_material, number_density * moment * MAGNETIC_SCATTERING_LENGTH * 1e6
@@ -711,11 +811,7 @@ def _orso_quantity(value, unit_factors: dict, quantity: str, material_name) -> O
         return None
     unit = getattr(value, 'unit', None)
     if unit not in unit_factors:
-        warnings.warn(
-            f'Unknown ORSO {quantity} unit {unit!r} for "{material_name}"; the {quantity} is ignored.',
-            UserWarning,
-            stacklevel=5,
-        )
+        _warn(f'Unknown ORSO {quantity} unit {unit!r} for "{material_name}"; the {quantity} is ignored.')
         return None
     return float(getattr(value, 'magnitude', value)) * unit_factors[unit]
 
@@ -750,11 +846,7 @@ def _get_sld_values(material, material_name):
         try:
             unit_factor = _SLD_UNIT_TO_INV_ANGSTROM_SQUARED[unit]
         except KeyError:
-            warnings.warn(
-                f'Unknown ORSO SLD unit {unit!r}; value used as 1/angstrom^2.',
-                UserWarning,
-                stacklevel=4,
-            )
+            _warn(f'Unknown ORSO SLD unit {unit!r}; value used as 1/angstrom^2.')
             unit_factor = 1.0
         if isinstance(sld, ComplexValue):
             raw_sld = sld.real
@@ -765,12 +857,10 @@ def _get_sld_values(material, material_name):
             m_sld = raw_sld * unit_factor * 1e6
             m_isld = 0.0
         if raw_sld != 0.0 and abs(raw_sld) > 1e-2:
-            warnings.warn(
+            _warn(
                 f'ORSO SLD value {raw_sld} for "{material_name}" seems large for '
                 f'absolute units (A^-2). Verify the file stores SLD in A^-2, not '
-                f'10^-6 A^-2, as the value is multiplied by 1e6 internally.',
-                UserWarning,
-                stacklevel=3,
+                f'10^-6 A^-2, as the value is multiplied by 1e6 internally.'
             )
 
     return m_sld, m_isld
@@ -830,11 +920,9 @@ def _layer_material_to_orso(layer) -> model_language.Material:
     rho_m = float(magnetism.rho_m.value)
     if not isinstance(material, MaterialDensity) or material.number_density <= 0:
         if rho_m != 0.0:
-            warnings.warn(
+            _warn(
                 f'Magnetic SLD of layer "{layer.name}" not written: the ORSO model language stores '
-                'moments per formula unit, and its material has no density to convert with.',
-                UserWarning,
-                stacklevel=3,
+                'moments per formula unit, and its material has no density to convert with.'
             )
         return orso_material
     if layer.rho_m_coupled:
@@ -843,11 +931,9 @@ def _layer_material_to_orso(layer) -> model_language.Material:
         moment = rho_m / (material.number_density * MAGNETIC_SCATTERING_LENGTH * 1e6)
     orso_material.magnetic_moment = Value(moment, 'muB')
     if not math.isclose(math.cos(math.radians(magnetism.theta_m.value - 270.0)), 1.0, abs_tol=1e-9):
-        warnings.warn(
+        _warn(
             f'Moment direction of layer "{layer.name}" not written (theta_m = {magnetism.theta_m.value}); '
-            'the ORSO model language has none, and it reloads aligned with an in-plane field.',
-            UserWarning,
-            stacklevel=3,
+            'the ORSO model language has none, and it reloads aligned with an in-plane field.'
         )
     return orso_material
 

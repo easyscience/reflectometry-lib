@@ -18,8 +18,12 @@ seams of the easyscience minimizers:
   tolerance; this per-call route predates that and gives the same result.)
 
 The catalogue is deliberately small: the step size, population, strategy and
-trust-region settings the requirements name. Options outside it can still be
-passed per call by notebook users.
+trust-region settings the requirements name, and BUMPS' restarts (``starts``,
+``jump``; with ``starts`` above 1 BUMPS runs the method that many times and
+keeps the best, a guard against stopping in a local minimum). Options outside
+it can still be passed per call by notebook users. LMFit's ``powell`` and
+``cobyla`` have none: their scipy options travel in one ``options`` mapping
+that replaces LMFit's own, iteration budget included.
 """
 
 from __future__ import annotations
@@ -111,6 +115,17 @@ _DE_STRATEGIES = (
     'rand1bin',
 )
 
+#: BUMPS restarts, which every BUMPS method takes.
+_BUMPS_RESTARTS = (
+    MinimizerOption('starts', 'int', 'Number of runs from different starting points; the best is kept.', bounds=(1, None)),
+    MinimizerOption(
+        'jump',
+        'float',
+        'Restart distance from the best point, as a fraction of each range; 0 restarts at random.',
+        bounds=(0.0, None),
+    ),
+)
+
 #: Method-specific options, keyed by (enum package, enum method).
 _OPTIONS: dict[tuple[str, str], tuple[MinimizerOption, ...]] = {
     ('lm', 'leastsq'): (
@@ -126,6 +141,18 @@ _OPTIONS: dict[tuple[str, str], tuple[MinimizerOption, ...]] = {
         MinimizerOption('recombination', 'float', 'Recombination (crossover) probability.', bounds=(0.0, 1.0)),
         MinimizerOption('seed', 'int', 'Random seed, for reproducible runs.', bounds=(0, 2**32 - 1)),
     ),
+    ('bumps', 'amoeba'): (
+        MinimizerOption(
+            'radius',
+            'float',
+            'Initial simplex size, as a fraction of each range (of the value when unbounded).',
+            bounds=(0.0, None),
+            exclusive=(True, False),
+        ),
+        *_BUMPS_RESTARTS,
+    ),
+    ('bumps', 'newton'): _BUMPS_RESTARTS,
+    ('bumps', 'lm'): _BUMPS_RESTARTS,
     ('dfo', 'leastsq'): (
         MinimizerOption(
             'rhobeg', 'float', 'Initial trust-region radius; above the tolerance.', bounds=(0.0, None), exclusive=(True, False)
@@ -229,8 +256,8 @@ class FitSettings:
         """The per-call keyword arguments for the selected minimizer.
 
         LMFit: ``minimizer_kwargs`` with the options and the tolerance under its
-        method's keyword. DFO-LS: the options as plain keyword arguments.
-        BUMPS: none (its tolerance and budget are core fitter attributes).
+        method's keyword. DFO-LS and BUMPS: the options as plain keyword
+        arguments (BUMPS' tolerance and budget are core fitter attributes).
         """
         options = validate_options(self.minimizer, self.active_options())
         if self.minimizer.package == 'lm':

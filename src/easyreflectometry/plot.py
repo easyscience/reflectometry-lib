@@ -8,11 +8,13 @@ from typing import Optional
 import matplotlib.pyplot as plt
 import numpy as np
 import scipp as sc
+from matplotlib.colors import to_hex
 from matplotlib.gridspec import GridSpec
 
 from easyreflectometry.sample.volume_fraction import VolumeFractionProfile
 
-color_cycle = plt.rcParams['axes.prop_cycle'].by_key()['color']
+# Hex strings: matplotlib >= 3.11 gives the default cycle as RGB tuples, which plotly rejects.
+color_cycle = [to_hex(color) for color in plt.rcParams['axes.prop_cycle'].by_key()['color']]
 
 VOLUME_FRACTION_STYLES = ('area', 'line')
 
@@ -44,8 +46,8 @@ def plot_volume_fraction(
     Returns
     -------
     plt.Axes
-        The axes drawn on. The lower y-limit drops below zero when a fraction
-        does, so an inadmissible profile is visible rather than clipped.
+        The axes drawn on. The y-limits widen past ``[0, 1]`` when a fraction
+        leaves it, so an inadmissible profile is visible rather than clipped.
 
     Raises
     ------
@@ -64,7 +66,8 @@ def plot_volume_fraction(
         if style == 'area':
             ax.fill_between(profile.z, 0.0, values, color=color, alpha=0.3, linewidth=0)
     lowest = min((float(np.min(values)) for values in profile.fractions.values()), default=0.0)
-    ax.set_ylim(min(0.0, lowest) - 0.02, 1.05)
+    highest = max((float(np.max(values)) for values in profile.fractions.values()), default=1.0)
+    ax.set_ylim(min(0.0, lowest) - 0.02, max(1.0, highest) + 0.05)
     ax.set_xlabel('z (Å)')
     ax.set_ylabel('Volume fraction')
     if profile.fractions:
