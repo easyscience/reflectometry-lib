@@ -329,6 +329,16 @@ class Model(BaseCore):
             # project, each possibly with a different resolution.
             self.interface().set_resolution_function(self._resolution_function, self.unique_name)
 
+    @property
+    def resolution(self) -> Optional[Parameter]:
+        """The constant resolution (% FWHM of q) as a fit parameter; None when the resolution is not a percentage.
+
+        Datasets with a measured resolution of their own are smeared with that
+        instead, so this parameter acts only on the datasets that follow the
+        model's resolution.
+        """
+        return getattr(self._resolution_function, 'parameter', None)
+
     # ----- bindings (override BaseCore's to add the resolution-function side effect) -----
 
     def generate_bindings(self) -> None:

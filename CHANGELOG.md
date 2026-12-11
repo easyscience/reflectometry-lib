@@ -1,3 +1,38 @@
+# Unreleased
+
+## Resolution
+
+- New: the constant resolution is a fit parameter, `Model.resolution`
+  (the `PercentageFwhm` percentage, `None` for a measured resolution).
+  It is fixed by default, bounded 0 to 100 %, and is fitted, saved,
+  constrained and copied with a contrast or a duplicated model like
+  scale and background. It is created on first use, so throwaway
+  `PercentageFwhm` instances register nothing. A project file stores its
+  fit state with the resolution (`fixed`, `min`, `max`, `variance`);
+  older files load unchanged, and a saved value above 100 % widens the
+  upper bound. reflectometry-lib#272.
+- New: `Project.set_experiment_resolution_from_data(index, from_data)`
+  switches an experiment between its measured resolution and its model's
+  percentage, every spin channel at once (refused, changing nothing,
+  when a channel stores no widths), with
+  `experiment_has_measured_resolution` and `experiment_resolution_kind`
+  to query it. The measured widths stay in `xe`, so switching back
+  restores them.
+- Changed: loading data keeps the model's resolution percentage, with
+  its value, bounds and fit state; a measured resolution goes on the
+  dataset only. Previously the first dataset loaded onto a model
+  replaced the model's resolution with its `Pointwise` (or a fresh 5 %),
+  so a simulation of the model used those widths; it now uses the
+  percentage. Fitted and plotted curves of the datasets are unchanged.
+- Fix: appending a file to an experiment that follows the model's
+  percentage while storing measured widths wrote the percentage's widths
+  over the stored ones in `xe` and switched the experiment to a measured
+  resolution. The stored widths are kept, and so is the choice.
+- New: a fit or sampling run refuses, with `FitPreconditionError`, a
+  model's free resolution percentage that acts on none of its datasets
+  (every one uses its own measured resolution), which the data could not
+  constrain.
+
 # Version 2.2.0 (10 Dec 2026)
 
 ## Data and reports

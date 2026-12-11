@@ -916,7 +916,7 @@ class TestProjectResolution:
         experiment = project.experiments[0]
         assert isinstance(experiment.resolution_function, Pointwise)
         assert_allclose(experiment.resolution_function.smearing(experiment.x), np.sqrt(experiment.xe))
-        assert isinstance(project.models[0].resolution_function, Pointwise)
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
 
     def test_two_contrasts_on_two_models_keep_their_own_smearing(self, tmp_path):
         paths = self._two_files(tmp_path, relative_sigmas=(0.002, 0.08))
@@ -973,7 +973,7 @@ class TestProjectResolution:
         assert np.all(np.diff(experiment.x) >= 0)
         assert experiment.model is project.models[0]
         assert isinstance(experiment.resolution_function, Pointwise)
-        assert isinstance(project.models[0].resolution_function, Pointwise)
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
         assert_allclose(experiment.resolution_function.smearing(experiment.x), np.sqrt(experiment.xe))
 
     def test_load_experiment_from_files_honours_name_and_model_index(self, tmp_path):
@@ -1031,8 +1031,8 @@ class TestProjectResolution:
         pp, mm = experiment['pp'], experiment['mm']
         assert_allclose(pp.resolution_function.smearing(pp.x), 0.01 * pp.x)
         assert_allclose(mm.resolution_function.smearing(mm.x), 0.03 * mm.x)
-        # The model follows the first channel, as before.
-        assert project.models[0].resolution_function is pp.resolution_function
+        # The model keeps its percentage.
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
 
     def test_dict_round_trip_restores_dataset_resolutions(self, tmp_path):
         paths = self._two_files(tmp_path)
@@ -1167,7 +1167,11 @@ class TestProjectResolution:
 
 
 class TestUnmeasuredDatasetOnAMeasuredModel:
-    """A dataset without sQz never borrows another dataset's measured resolution."""
+    """A dataset without sQz never borrows another dataset's measured resolution.
+
+    Loading keeps a model's percentage, so a model with a measured resolution
+    comes from an older project; the tests give it one by hand.
+    """
 
     @staticmethod
     def _bare_file(tmp_path, name='bare'):
@@ -1185,10 +1189,21 @@ class TestUnmeasuredDatasetOnAMeasuredModel:
         _write_four_column_file(path, q, r, 0.05 * r, relative_sigma * q)
         return path
 
-    def test_bare_file_after_a_measured_one_gets_five_percent(self, tmp_path):
+    def test_bare_file_after_a_measured_one_follows_the_model_percentage(self, tmp_path):
         project = Project()
         project.default_model()
         project.load_new_experiment(self._measured_file(tmp_path))
+
+        project.load_new_experiment(self._bare_file(tmp_path))
+
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
+        assert project.experiments[1].resolution_function is None
+
+    def test_bare_file_next_to_a_measured_model_gets_five_percent(self, tmp_path):
+        project = Project()
+        project.default_model()
+        project.load_new_experiment(self._measured_file(tmp_path))
+        project.models[0].resolution_function = project.experiments[0].resolution_function
 
         project.load_new_experiment(self._bare_file(tmp_path))
 
@@ -1221,19 +1236,20 @@ class TestUnmeasuredDatasetOnAMeasuredModel:
         project.load_experiment_for_model_at_index(self._measured_file(tmp_path), 0)
         project.load_experiment_for_model_at_index(self._bare_file(tmp_path), 1)
         assert project.experiments[1].resolution_function is None
+        project.models[0].resolution_function = project.experiments[0].resolution_function
 
         project.set_model_for_experiment(1, 0)
 
         assert isinstance(project.experiments[1].resolution_function, PercentageFwhm)
         assert project.experiments[1].resolution_function.constant == pytest.approx(5.0)
 
-    def test_bare_polarized_channel_next_to_a_measured_one(self, tmp_path):
+    def test_bare_polarized_channel_next_to_a_measured_one_follows_the_model(self, tmp_path):
         project = Project()
         project.default_model()
 
         project.load_polarized_experiment({'pp': self._measured_file(tmp_path), 'mm': self._bare_file(tmp_path)})
 
         experiment = project.experiments[0]
-        assert project.models[0].resolution_function is experiment['pp'].resolution_function
-        assert isinstance(experiment['mm'].resolution_function, PercentageFwhm)
-        assert experiment['mm'].resolution_function.constant == pytest.approx(5.0)
+        assert isinstance(experiment['pp'].resolution_function, Pointwise)
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
+        assert experiment['mm'].resolution_function is None

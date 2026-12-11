@@ -76,6 +76,7 @@ from easyreflectometry.limits import apply_default_limits
 from easyreflectometry.model import Model
 from easyreflectometry.model import ModelCollection
 from easyreflectometry.model import PercentageFwhm
+from easyreflectometry.model import Pointwise
 from easyreflectometry.model import ResolutionFunction
 from easyreflectometry.orso_utils import is_orso_file
 from easyreflectometry.orso_utils import save_orso_experiment
@@ -576,7 +577,8 @@ class Project:
         FitScopeError
             Nothing to fit, or an experiment has no model in this project.
         FitPreconditionError
-            If a free parameter's bounds are unusable for the minimizer.
+            If a free parameter's bounds are unusable for the minimizer, or a
+            model's free resolution percentage acts on none of its datasets.
         """
         experiments, invalid = self._fit_scope(experiments, skip_invalid, action='fit')
         fitter = self._fitter_for(experiments)
@@ -625,9 +627,14 @@ class Project:
         ------
         FitScopeError
             Nothing to sample, or an experiment has no model in this project.
+        FitPreconditionError
+            A model's free resolution percentage acts on none of its datasets
+            (checked here as well, so it is refused before a worker starts).
         """
         experiments, invalid = self._fit_scope(experiments, skip_invalid, action='sample')
         fitter = self._fitter_for(experiments)
+        inputs = fitter._experiment_inputs()
+        MultiFitter._check_resolution_in_use(inputs, list({id(item.model): item.model for item in inputs}.values()))
         fitter.skipped = [experiment.name for experiment in invalid]
         return fitter
 
@@ -1081,13 +1088,96 @@ class Project:
         experiment = self._experiments[index]
         model = self._models[model_index]
         experiment.model = model
-        datasets = (
-            [experiment[channel] for channel in experiment.available_channels]
-            if isinstance(experiment, PolarizedDataSet)
-            else [experiment]
-        )
-        for dataset in datasets:
+        for dataset in _datasets_of(experiment):
             self._settle_unmeasured_resolution(dataset, model)
+
+    # ----- resolution of an experiment: the model's percentage or the measured one -----
+
+    def experiment_resolution_kind(self, index: int) -> str:
+        """What smears the experiment at `index`.
+
+        Returns
+        -------
+        str
+            ``'constant'`` when every dataset (each spin channel) follows the
+            model's percentage, ``'data'`` when every one has its own
+            measured (``Pointwise``) resolution, ``'other'`` for anything else:
+            a dataset-owned percentage or spline from an older project, a
+            model whose own resolution is measured, channels that differ, or
+            no model.
+        """
+        experiment = self._experiments[index]
+        datasets = _datasets_of(experiment)
+        model = experiment.model
+        if all(dataset.resolution_function is None for dataset in datasets):
+            return 'constant' if model is not None and isinstance(model.resolution_function, PercentageFwhm) else 'other'
+        if all(isinstance(dataset.resolution_function, Pointwise) for dataset in datasets):
+            return 'data'
+        return 'other'
+
+    def experiment_has_measured_resolution(self, index: int) -> bool:
+        """Whether every dataset (each spin channel) of the experiment at `index` stores measured widths."""
+        return all(resolution_from_dataset(dataset) is not None for dataset in _datasets_of(self._experiments[index]))
+
+    def set_experiment_resolution_from_data(self, index: int, from_data: bool) -> None:
+        """Smear the experiment at `index` with its measured resolution, or with its model's percentage.
+
+        Applies to every dataset (each spin channel) of the experiment. With
+        `from_data`, each takes the measured widths it stores (``xe``); if no
+        dataset of the model follows its percentage any longer, a free
+        percentage that nothing depends on is fixed, since the data could not
+        constrain it. Without, each follows the model's percentage
+        (`Model.resolution`); a model of an older project without one gets
+        the default, and the datasets of other experiments that followed its
+        previous resolution keep that as their own, so their curves do not
+        change.
+
+        Raises
+        ------
+        ValueError
+            `from_data` and a dataset stores no measured widths, or not
+            `from_data` and the experiment has no model. Nothing is changed.
+        """
+        experiment = self._experiments[index]
+        datasets = _datasets_of(experiment)
+        model = experiment.model
+        if from_data:
+            measured = [resolution_from_dataset(dataset) for dataset in datasets]
+            if any(resolution is None for resolution in measured):
+                raise ValueError(f"'{experiment.name}' has no measured resolution to use.")
+            for dataset, resolution in zip(datasets, measured):
+                dataset.resolution_function = resolution
+            model_index = self._model_index(model)
+            if model_index is not None and model.resolution is not None and not self.model_resolution_in_use(model_index):
+                if id(model.resolution) not in self._constraint_sources(excluding=set()):
+                    _fix_if_free(model.resolution)
+            return
+        if model is None:
+            raise ValueError(f"'{experiment.name}' has no model whose resolution it could follow.")
+        if not isinstance(model.resolution_function, PercentageFwhm):
+            previous = model.resolution_function
+            for other in self._experiments.values():
+                if other is not experiment and other.model is model:
+                    for dataset in _datasets_of(other):
+                        if dataset.resolution_function is None:
+                            dataset.resolution_function = previous
+            model.resolution_function = PercentageFwhm()
+        for dataset in datasets:
+            dataset.resolution_function = None
+
+    def model_resolution_in_use(self, model_index: int) -> bool:
+        """Whether any dataset bound to the model at `model_index` is smeared with the model's resolution.
+
+        False when every one uses a resolution of its own (or none is bound):
+        the model's percentage then acts only on simulations.
+        """
+        model = self._models[model_index]
+        return any(
+            dataset.resolution_function is None
+            for experiment in self._experiments.values()
+            if experiment.model is model
+            for dataset in _datasets_of(experiment)
+        )
 
     def experiments_for_model(self, model_index: int) -> List[int]:
         """Keys of the experiments bound to the model at `model_index`."""
@@ -1497,28 +1587,35 @@ class Project:
         experiment: DataSet1D,
         model: Model,
     ) -> None:
-        """Set the resolution of *experiment*, and of *model*, from the experiment's variance data.
+        """Give *experiment* its measured resolution, and *model* a percentage if it has none.
 
-        Uses the measured per-point q-resolution (``Pointwise``) when the
-        experiment carries q-variance data (``xe``, i.e. sQz²); otherwise
-        falls back to the default 5% FWHM percentage resolution.
+        The experiment carries the measured per-point q-resolution
+        (``Pointwise``) when it has q-variance data (``xe``, i.e. sQz²), so
+        every dataset is fitted and plotted with the resolution it was
+        measured with even when several datasets share one model. Without
+        it, the experiment follows the model's resolution.
 
-        The measured resolution is stored on the experiment itself, so every
-        dataset is fitted and plotted with the resolution it was measured
-        with even when several datasets share one model. The model's
-        resolution is set as well: it is what simulations, the GUI's
-        resolution field and datasets without a measured resolution use.
+        The model keeps its percentage, with its value, bounds and fit state
+        (see `Model.resolution`): simulations and the datasets without a
+        measured resolution use it, and switching an experiment back to it
+        (`set_experiment_resolution_from_data`) finds it as it was. Only a
+        model without one, from an older project, is given the default.
 
         Parameters
         ----------
         experiment : DataSet1D
-            The experiment whose variance data drives the choice.
+            The experiment whose variance data gives its resolution.
         model : Model
-            The model whose resolution function is set.
+            The model the experiment is loaded onto.
         """
-        measured = resolution_from_dataset(experiment)
-        experiment.resolution_function = measured
-        model.resolution_function = PercentageFwhm(5.0) if measured is None else measured
+        experiment.resolution_function = resolution_from_dataset(experiment)
+        self._ensure_percentage_resolution(model)
+
+    @staticmethod
+    def _ensure_percentage_resolution(model: Model) -> None:
+        """Give *model* the default percentage resolution unless it has a percentage already."""
+        if not isinstance(model.resolution_function, PercentageFwhm):
+            model.resolution_function = PercentageFwhm()
 
     @staticmethod
     def _auto_set_background(experiment: DataSet1D) -> None:
@@ -1534,10 +1631,11 @@ class Project:
         """Bind a freshly loaded dataset to `model`.
 
         The dataset keeps the resolution it was measured with. The model takes
-        its background and resolution from the dataset only while no other
-        experiment uses it, so loading another contrast or angle onto a model
-        leaves what its first dataset (or the user) set. A background set by
-        hand before the first dataset is loaded is replaced by that dataset's.
+        its background from the dataset only while no other experiment uses
+        it, so loading another contrast or angle onto a model leaves what its
+        first dataset (or the user) set. A background set by hand before the
+        first dataset is loaded is replaced by that dataset's. The model's
+        resolution percentage is kept (see `_apply_resolution_function`).
         """
         configure_model = not self._model_in_use(model, ignoring=replacing)
         experiment.model = model
@@ -1552,13 +1650,14 @@ class Project:
         """Give a dataset with no resolution of its own 5 % FWHM unless *model*'s resolution is a percentage.
 
         A dataset without a resolution follows its model's. That is meant for
-        the model's percentage, which the user sets; a model whose resolution
-        came from another dataset's measured sQz would otherwise smear this
-        dataset with that dataset's widths. Same rule as for merged points,
-        see `_fill_resolution_for`.
+        the model's percentage, which the user sets. Loading keeps a model's
+        percentage, so this acts only on a model of an older project whose
+        resolution came from another dataset's measured sQz, which would
+        otherwise smear this dataset with that dataset's widths. Same rule as
+        for merged points, see `_fill_resolution_for`.
         """
         if dataset.resolution_function is None and self._fill_resolution_for(model) is None:
-            dataset.resolution_function = PercentageFwhm(5.0)
+            dataset.resolution_function = PercentageFwhm()
 
     def load_new_experiment(self, path: Union[Path, str], data_group=None) -> None:
         """Load new experiment.
@@ -1712,14 +1811,12 @@ class Project:
             self._apply_experiment_metadata(paths[0], experiment, f'Experiment {new_index}')
 
         # The merged resolution is kept as merge_datasets built it from the
-        # inputs' own resolutions; only a model no other experiment uses follows it.
+        # inputs' own resolutions; the model keeps its percentage.
         configure_model = not self._model_in_use(model)
         experiment.model = model
         if configure_model:
             self._auto_set_background(experiment)
-            model.resolution_function = (
-                PercentageFwhm(5.0) if experiment.resolution_function is None else experiment.resolution_function
-            )
+            self._ensure_percentage_resolution(model)
         self._experiments[new_index] = experiment
         self._with_experiments = True
         return new_index
@@ -1731,6 +1828,12 @@ class Project:
         q), each keeping its own resolution: the file's measured one, and the
         experiment's ``resolution_function`` as currently assigned. The
         experiment's name and model are kept.
+
+        An experiment that follows the model's percentage while it stores
+        measured widths (switched to it with
+        `set_experiment_resolution_from_data`) keeps both: its stored widths
+        go into the merged ``xe``, so switching back to the data restores
+        them, and the merged experiment still follows the model.
 
         Parameters
         ----------
@@ -1754,15 +1857,22 @@ class Project:
             raise ValueError('Cannot append a file to a polarized experiment; its channels are separate datasets.')
         model = experiment.model
         addition = self._load_single_dataset(path)
-        merged = merge_datasets([experiment, addition], name=experiment.name, fill_resolution=self._fill_resolution_for(model))
+        # On the model's percentage with measured widths stored: hand the merge
+        # those widths, so its points are not given the percentage's in `xe`.
+        stored = resolution_from_dataset(experiment) if experiment.resolution_function is None else None
+        if stored is not None:
+            experiment.resolution_function = stored
+        try:
+            merged = merge_datasets(
+                [experiment, addition], name=experiment.name, fill_resolution=self._fill_resolution_for(model)
+            )
+        finally:
+            if stored is not None:
+                experiment.resolution_function = None
+        if stored is not None:
+            merged.resolution_function = None
         merged.model = model
         merged.include_in_fit = experiment.include_in_fit
-        # merge_datasets kept the experiment's own resolution (measured or
-        # explicitly assigned) for its points; the model follows the merged
-        # one unless another experiment uses it. Without any, the experiment
-        # keeps using the model's as it is.
-        if model is not None and merged.resolution_function is not None and not self._model_in_use(model, ignoring=experiment):
-            model.resolution_function = merged.resolution_function
         self._experiments[index] = merged
 
     @staticmethod
@@ -1921,8 +2031,8 @@ class Project:
         The background follows the first (in canonical order) channel. Every
         channel keeps the resolution it was measured with (its own
         ``Pointwise`` when the file carries sQz), which the fit and the
-        per-channel model curves use; the model's resolution follows the
-        first channel for simulations and the GUI's resolution field.
+        per-channel model curves use; the model keeps its percentage (see
+        `_apply_resolution_function`).
 
         Parameters
         ----------
@@ -1959,10 +2069,9 @@ class Project:
         for channel in experiment.available_channels:
             experiment[channel].resolution_function = resolution_from_dataset(experiment[channel])
         if configure_model:
-            # The model follows the first channel, see `_bind_loaded_dataset`.
-            first_dataset = experiment[experiment.available_channels[0]]
-            self._auto_set_background(first_dataset)
-            self._apply_resolution_function(first_dataset, model)
+            # The background follows the first channel, see `_bind_loaded_dataset`.
+            self._auto_set_background(experiment[experiment.available_channels[0]])
+            self._ensure_percentage_resolution(model)
         for channel in experiment.available_channels:
             self._settle_unmeasured_resolution(experiment[channel], model)
 
@@ -3318,6 +3427,13 @@ def _spin_asymmetry(
         'low_significance_points': int(np.count_nonzero(insignificant)),
     }
     return asymmetry, variance, keep, reasons
+
+
+def _datasets_of(experiment) -> list:
+    """The datasets of an experiment: each available spin channel of a polarized one, else itself."""
+    if isinstance(experiment, PolarizedDataSet):
+        return [experiment[channel] for channel in experiment.available_channels]
+    return [experiment]
 
 
 def _fix_if_free(parameter: Parameter) -> None:

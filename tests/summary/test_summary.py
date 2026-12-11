@@ -183,6 +183,10 @@ class TestSummary:
         # Expect
         assert 'PercentageFwhm 5%' in html
 
+        # A fitted percentage is shown to 3 significant figures, like the parameter values
+        project.models[0].resolution.value = 3.0713421
+        assert 'PercentageFwhm 3.07%' in summary._experiments_section()
+
     def test_experiments_section_polarized(self, project: Project, tmp_path) -> None:
         # When
         # A polarized experiment holds one DataSet1D per spin channel, not the
@@ -236,7 +240,7 @@ class TestSummary:
         assert 'LMFit_leastsq' in html
         assert 'No. of parameters (all models):' in html
         assert 'No. of fixed parameters (all models):' in html
-        assert '16' in html
+        assert '17' in html
         assert 'No. of free parameters (all models):' in html
         assert '0' in html
         assert 'No. of constraints' in html

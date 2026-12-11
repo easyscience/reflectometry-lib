@@ -24,8 +24,13 @@ from typing import Optional
 from typing import Union
 
 import numpy as np
+from easyscience.variable import Parameter
 
 DEFAULT_RESOLUTION_FWHM_PERCENTAGE = 5.0
+
+#: Upper bound of a new resolution parameter's fit window, in % FWHM. A larger
+#: saved value widens it rather than failing to load.
+RESOLUTION_PERCENTAGE_MAX = 100.0
 
 # Conversion factor between sigma and FWHM for a Gaussian: FWHM = SIGMA_TO_FWHM * sigma.
 SIGMA_TO_FWHM = 2 * np.sqrt(2 * np.log(2))
@@ -44,7 +49,10 @@ class ResolutionFunction:
     def from_dict(cls, data: dict) -> ResolutionFunction:
         """Smearing function."""
         if data['smearing'] == 'PercentageFwhm':
-            return PercentageFwhm(data['constant'])
+            resolution = PercentageFwhm(data['constant'])
+            if 'fixed' in data:
+                resolution._restore_fit_state(data)
+            return resolution
         if data['smearing'] == 'LinearSpline':
             return LinearSpline(data['q_data_points'], data['fwhm_values'])
         if data['smearing'] == 'Pointwise':
@@ -57,11 +65,55 @@ class ResolutionFunction:
 
 
 class PercentageFwhm(ResolutionFunction):
+    """A constant resolution: a Gaussian whose FWHM is ``constant`` percent of q.
+
+    The percentage is also available as a fit parameter, :attr:`parameter`,
+    created the first time it is read. Until then :attr:`constant` is a plain
+    float, so the many throwaway instances (``PercentageFwhm(0)`` for
+    unsmeared curves) register nothing in the global object map.
+    """
+
     def __init__(self, constant: Union[None, float] = None):
         """Init function."""
         if constant is None:
             constant = DEFAULT_RESOLUTION_FWHM_PERCENTAGE
-        self.constant = constant
+        self._constant = constant
+        self._parameter: Optional[Parameter] = None
+
+    @property
+    def parameter(self) -> Parameter:
+        """The percentage as a fit parameter (% FWHM of q), created on first use.
+
+        Fixed by default, with a fit window of 0 to 100 % that is widened to
+        hold a larger value.
+        """
+        if self._parameter is None:
+            self._parameter = Parameter(
+                display_name='resolution',
+                value=self._constant,
+                min=min(0.0, self._constant),
+                max=max(RESOLUTION_PERCENTAGE_MAX, self._constant),
+                fixed=True,
+                description='Constant q-resolution dq/q: the FWHM of the Gaussian resolution in percent of q.',
+            )
+        return self._parameter
+
+    @property
+    def constant(self) -> float:
+        """The percentage (% FWHM of q)."""
+        return self._constant if self._parameter is None else self._parameter.value
+
+    @constant.setter
+    def constant(self, value: float) -> None:
+        """Set the percentage; a value past the parameter's fit window widens it, as before it had one."""
+        if self._parameter is None:
+            self._constant = value
+            return
+        if value < self._parameter.min:
+            self._parameter.min = value
+        elif value > self._parameter.max:
+            self._parameter.max = value
+        self._parameter.value = value
 
     def smearing(self, q: Union[np.array, float]) -> np.array:
         """Return per-point sigma values from the constant FWHM percentage.
@@ -73,11 +125,29 @@ class PercentageFwhm(ResolutionFunction):
         fwhm = (self.constant / 100.0) * q_array
         return fwhm / SIGMA_TO_FWHM
 
-    def as_dict(
-        self, skip: Optional[List[str]] = None
-    ) -> dict[str, str]:  # skip is kept for consistency of the as_dict signature
-        """As dict."""
-        return {'smearing': 'PercentageFwhm', 'constant': self.constant}
+    def as_dict(self, skip: Optional[List[str]] = None) -> dict:  # skip is kept for consistency of the as_dict signature
+        """As dict; with the fit state (``fixed``, ``min``, ``max``, ``variance``) once :attr:`parameter` exists."""
+        this_dict = {'smearing': 'PercentageFwhm', 'constant': self.constant}
+        if self._parameter is not None:
+            this_dict.update(
+                fixed=bool(self._parameter.fixed),
+                min=float(self._parameter.min),
+                max=float(self._parameter.max),
+                variance=None if self._parameter.variance is None else float(self._parameter.variance),
+            )
+        return this_dict
+
+    def _restore_fit_state(self, data: dict) -> None:
+        """Apply the fit state written by :meth:`as_dict` to :attr:`parameter`."""
+        parameter = self.parameter
+        value = float(data['constant'])
+        parameter.min, parameter.max = -np.inf, np.inf
+        parameter.value = value
+        parameter.min = min(float(data['min']), value)
+        parameter.max = max(float(data['max']), value)
+        parameter.fixed = bool(data['fixed'])
+        if data.get('variance') is not None:
+            parameter.variance = float(data['variance'])
 
 
 class LinearSpline(ResolutionFunction):
