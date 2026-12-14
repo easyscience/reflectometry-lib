@@ -218,6 +218,26 @@ class PolarizedDataSet:
         return f"Polarized dataset '{self.name}' with channels: {channel_names}"
 
 
+def datasets_of(experiment: Union[DataSet1D, PolarizedDataSet]) -> list[DataSet1D]:
+    """The datasets an experiment is made of, each fitted and smeared on its own.
+
+    Parameters
+    ----------
+    experiment : DataSet1D | PolarizedDataSet
+        An experiment of a project.
+
+    Returns
+    -------
+    list[DataSet1D]
+        For a `PolarizedDataSet`, the dataset of each measured spin channel,
+        in the order of `PolarizedDataSet.available_channels`; for any other
+        experiment, the experiment itself.
+    """
+    if isinstance(experiment, PolarizedDataSet):
+        return [experiment[channel] for channel in experiment.available_channels]
+    return [experiment]
+
+
 def detect_polarization_channel(path: str) -> Optional[PolarizationChannel]:
     """Detect the spin channel of a data file.
 

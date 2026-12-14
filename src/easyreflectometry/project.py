@@ -51,6 +51,7 @@ from easyreflectometry.contrasts import snapshot
 from easyreflectometry.contrasts import tie_corresponding
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.data import PolarizedDataSet
+from easyreflectometry.data import datasets_of
 from easyreflectometry.data import detect_polarization_channel
 from easyreflectometry.data import detect_polarization_channels_per_dataset
 from easyreflectometry.data import load_as_dataset
@@ -584,9 +585,7 @@ class Project:
         fitter = self._fitter_for(experiments)
         prepared = fitter.prepare(objective=objective)
         prepared.skipped = [experiment.name for experiment in invalid]
-        prepared.experiments = [
-            experiment for experiment in experiments for _ in (getattr(experiment, 'available_channels', None) or [None])
-        ]
+        prepared.experiments = [experiment for experiment in experiments for _ in datasets_of(experiment)]
         return prepared
 
     def prepare_sample(
@@ -1088,7 +1087,7 @@ class Project:
         experiment = self._experiments[index]
         model = self._models[model_index]
         experiment.model = model
-        for dataset in _datasets_of(experiment):
+        for dataset in datasets_of(experiment):
             self._settle_unmeasured_resolution(dataset, model)
 
     # ----- resolution of an experiment: the model's percentage or the measured one -----
@@ -1107,7 +1106,7 @@ class Project:
             no model.
         """
         experiment = self._experiments[index]
-        datasets = _datasets_of(experiment)
+        datasets = datasets_of(experiment)
         model = experiment.model
         if all(dataset.resolution_function is None for dataset in datasets):
             return 'constant' if model is not None and isinstance(model.resolution_function, PercentageFwhm) else 'other'
@@ -1115,9 +1114,28 @@ class Project:
             return 'data'
         return 'other'
 
+    def experiment_resolutions(self, index: int) -> List[Optional[ResolutionFunction]]:
+        """The resolution function that smears each dataset of the experiment at `index`.
+
+        Returns
+        -------
+        list[ResolutionFunction | None]
+            One entry per dataset (each spin channel, as `datasets_of` orders
+            them): the dataset's own resolution function, or else its model's,
+            which the calculator falls back to. None for a dataset with
+            neither, i.e. of an experiment without a model.
+        """
+        experiment = self._experiments[index]
+        model = experiment.model
+        fallback = None if model is None else model.resolution_function
+        return [
+            fallback if dataset.resolution_function is None else dataset.resolution_function
+            for dataset in datasets_of(experiment)
+        ]
+
     def experiment_has_measured_resolution(self, index: int) -> bool:
         """Whether every dataset (each spin channel) of the experiment at `index` stores measured widths."""
-        return all(resolution_from_dataset(dataset) is not None for dataset in _datasets_of(self._experiments[index]))
+        return all(resolution_from_dataset(dataset) is not None for dataset in datasets_of(self._experiments[index]))
 
     def set_experiment_resolution_from_data(self, index: int, from_data: bool) -> None:
         """Smear the experiment at `index` with its measured resolution, or with its model's percentage.
@@ -1139,7 +1157,7 @@ class Project:
             `from_data` and the experiment has no model. Nothing is changed.
         """
         experiment = self._experiments[index]
-        datasets = _datasets_of(experiment)
+        datasets = datasets_of(experiment)
         model = experiment.model
         if from_data:
             measured = [resolution_from_dataset(dataset) for dataset in datasets]
@@ -1158,7 +1176,7 @@ class Project:
             previous = model.resolution_function
             for other in self._experiments.values():
                 if other is not experiment and other.model is model:
-                    for dataset in _datasets_of(other):
+                    for dataset in datasets_of(other):
                         if dataset.resolution_function is None:
                             dataset.resolution_function = previous
             model.resolution_function = PercentageFwhm()
@@ -1176,7 +1194,7 @@ class Project:
             dataset.resolution_function is None
             for experiment in self._experiments.values()
             if experiment.model is model
-            for dataset in _datasets_of(experiment)
+            for dataset in datasets_of(experiment)
         )
 
     def experiments_for_model(self, model_index: int) -> List[int]:
@@ -3427,13 +3445,6 @@ def _spin_asymmetry(
         'low_significance_points': int(np.count_nonzero(insignificant)),
     }
     return asymmetry, variance, keep, reasons
-
-
-def _datasets_of(experiment) -> list:
-    """The datasets of an experiment: each available spin channel of a polarized one, else itself."""
-    if isinstance(experiment, PolarizedDataSet):
-        return [experiment[channel] for channel in experiment.available_channels]
-    return [experiment]
 
 
 def _fix_if_free(parameter: Parameter) -> None:

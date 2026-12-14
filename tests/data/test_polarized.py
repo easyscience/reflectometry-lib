@@ -14,6 +14,7 @@ import pytest
 from easyreflectometry.calculators import PolarizationChannel
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.data import PolarizedDataSet
+from easyreflectometry.data import datasets_of
 from easyreflectometry.data import detect_polarization_channel
 from easyreflectometry.data.polarized import _channel_from_filename
 
@@ -102,6 +103,17 @@ class TestPolarizedDataSet:
         with pytest.raises(ValueError):
             p.remove_channel('mm')  # last channel cannot be removed
         assert p.available_channels == [PolarizationChannel.MM]
+
+
+class TestDatasetsOf:
+    def test_a_plain_dataset_is_its_only_dataset(self):
+        dataset = _dataset()
+        assert datasets_of(dataset) == [dataset]
+
+    def test_a_polarized_experiment_gives_each_channel_in_canonical_order(self):
+        mm, pp = _dataset('mm'), _dataset('pp')
+        experiment = PolarizedDataSet(channels={'mm': mm, 'pp': pp})
+        assert [dataset.name for dataset in datasets_of(experiment)] == ['pp', 'mm']
 
 
 class TestChannelDetection:
