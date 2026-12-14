@@ -121,7 +121,7 @@ class TestNanPolicy:
         project.default_model()
         with pytest.warns(UserWarning, match='sQz values are nan'):
             project.load_new_experiment(os.path.join(PATH_STATIC, 'partial_nan_sqz.ort'))
-        resolution_function = project.models[0].resolution_function
+        resolution_function = project.experiments[0].resolution_function
         assert isinstance(resolution_function, Pointwise)
         assert np.all(np.isfinite(resolution_function.smearing(FIXTURE_QZ)))
 

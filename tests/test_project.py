@@ -907,9 +907,10 @@ class TestProject:
         assert isinstance(project.experiments[5], DataSet1D)
         assert project.experiments[5].name == 'Example data file from refnx docs'
         assert project.experiments[5].model == model_5
-        # example.ort carries an sQz column, so the measured resolution is used
-        assert isinstance(project.models[5].resolution_function, Pointwise)
-        assert isinstance(project.models[4].resolution_function, PercentageFwhm)
+        # example.ort carries an sQz column: the experiment uses the measured
+        # resolution and the model keeps its percentage
+        assert isinstance(project.experiments[5].resolution_function, Pointwise)
+        assert isinstance(project.models[5].resolution_function, PercentageFwhm)
 
     def test_load_experiment_sets_resolution_function_pointwise_when_xe_present(self, tmp_path):
         # When
@@ -924,9 +925,10 @@ class TestProject:
         # Then
         project.load_experiment_for_model_at_index(str(fpath))
 
-        # Expect Pointwise because xe (q-resolution) is present
-        resolution_function = project.models[0].resolution_function
+        # Expect Pointwise on the experiment because xe (q-resolution) is present
+        resolution_function = project.experiments[0].resolution_function
         assert isinstance(resolution_function, Pointwise)
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
         # The 4th column is sQz (sigma); smearing() must return it unchanged
         assert_allclose(resolution_function.smearing([0.01, 0.02]), [1e-4, 1e-4])
 
@@ -946,26 +948,38 @@ class TestProject:
         # No q-resolution data available, so the 5% FWHM default is kept
         assert isinstance(project.models[0].resolution_function, PercentageFwhm)
 
-    def test_apply_resolution_function_prefers_pointwise_falls_back_to_percentage(self):
+    def test_apply_resolution_function_measures_the_dataset_and_keeps_the_model_percentage(self):
         # When
         global_object.registry.clear()
         project = Project()
-        model = Model()
+        model = Model(resolution_function=PercentageFwhm(8.0))
+        percentage = model.resolution_function
         with_xe = DataSet1D(x=[0.01, 0.02], y=[1.0, 2.0], ye=[0.1, 0.1], xe=[1e-8, 4e-8])
         zero_xe = DataSet1D(x=[0.01, 0.02], y=[1.0, 2.0], ye=[0.1, 0.1], xe=[0.0, 0.0])
         no_xe = DataSet1D(x=[0.01, 0.02], y=[1.0, 2.0], ye=[0.1, 0.1])
 
         # Then Expect
         project._apply_resolution_function(with_xe, model)
-        assert isinstance(model.resolution_function, Pointwise)
+        assert isinstance(with_xe.resolution_function, Pointwise)
         # xe holds sQz variances; smearing() must return sigma = sqrt(xe)
-        assert_allclose(model.resolution_function.smearing([0.01, 0.02]), [1e-4, 2e-4])
+        assert_allclose(with_xe.resolution_function.smearing([0.01, 0.02]), [1e-4, 2e-4])
 
         project._apply_resolution_function(zero_xe, model)
-        assert isinstance(model.resolution_function, PercentageFwhm)
+        assert zero_xe.resolution_function is None
 
         project._apply_resolution_function(no_xe, model)
+        assert no_xe.resolution_function is None
+        assert model.resolution_function is percentage
+
+    def test_apply_resolution_function_gives_a_measured_model_a_percentage(self):
+        global_object.registry.clear()
+        project = Project()
+        model = Model(resolution_function=Pointwise([[0.01, 0.02], [1.0, 2.0], [1e-8, 4e-8]]))
+
+        project._apply_resolution_function(DataSet1D(x=[0.01, 0.02], y=[1.0, 2.0]), model)
+
         assert isinstance(model.resolution_function, PercentageFwhm)
+        assert model.resolution_function.constant == 5.0
 
     def test_load_all_experiments_from_file_sets_pointwise_when_sqz_present(self):
         # When
@@ -980,7 +994,8 @@ class TestProject:
         # Expect
         assert n_loaded == 2
         assert list(project.experiments.keys()) == [0, 1]
-        assert isinstance(project.models[0].resolution_function, Pointwise)
+        assert all(isinstance(experiment.resolution_function, Pointwise) for experiment in project.experiments.values())
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
 
     def test_experimental_data_at_index(self):
         # When
@@ -1052,8 +1067,10 @@ class TestProject:
         parameters = project.parameters
 
         # Expect: 14 layer/material/model parameters, the model's derived total
-        # thickness and its (disabled, non-magnetic) guide field angle and applied field
-        assert len(parameters) == 17
+        # thickness, its (disabled, non-magnetic) guide field angle and applied field,
+        # and its resolution percentage
+        assert len(parameters) == 18
+        assert any(parameter is project.models[0].resolution for parameter in parameters)
         assert isinstance(parameters[0], Parameter)
         assert any(parameter is project.models[0].total_thickness for parameter in parameters)
 

@@ -78,9 +78,10 @@ class TestApplyResolutionFunction:
 
         project._apply_resolution_function(experiment, model)
 
-        assert isinstance(model.resolution_function, Pointwise)
+        assert isinstance(experiment.resolution_function, Pointwise)
+        assert isinstance(model.resolution_function, PercentageFwhm)
         # sigma at the data points is sqrt(sQz)
-        np.testing.assert_allclose(model.resolution_function.smearing(), np.sqrt([1e-8, 4e-8]))
+        np.testing.assert_allclose(experiment.resolution_function.smearing(), np.sqrt([1e-8, 4e-8]))
 
     def test_percentage_fwhm_fallback_when_q_variances_all_zero(self, project: Project):
         project.default_model()
@@ -126,8 +127,9 @@ class TestLoadOrsoFile:
         assert len(project.experiments) == 1
         assert isinstance(project.experiments[0], DataSet1D)
         assert project.experiments[0].model is project.models[0]
-        # The measured sQz feeds a Pointwise resolution function.
-        assert isinstance(project.models[0].resolution_function, Pointwise)
+        # The measured sQz feeds the experiment's Pointwise resolution; the model keeps its percentage.
+        assert isinstance(project.experiments[0].resolution_function, Pointwise)
+        assert isinstance(project.models[0].resolution_function, PercentageFwhm)
 
 
 class TestModelData:

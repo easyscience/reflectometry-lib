@@ -333,7 +333,8 @@ class FitScopeError(ValueError):
 
 
 class FitPreconditionError(ValueError):
-    """A fit that cannot start: the minimizer needs finite bounds some free parameters lack.
+    """A fit that cannot start: the minimizer needs finite bounds some free parameters lack,
+    or a free parameter acts on none of the fitted datasets.
 
     Attributes
     ----------
@@ -874,7 +875,8 @@ class MultiFitter:
             If the settings are invalid (however they were edited), or
             ``legacy_mask`` leaves a dataset without points.
         FitPreconditionError
-            If a free parameter's bounds are unusable for the minimizer.
+            If a free parameter's bounds are unusable for the minimizer, or a
+            model's free resolution percentage acts on none of its datasets.
 
         Note
         ----
@@ -912,6 +914,7 @@ class MultiFitter:
             if not any(item.model is known for known in models):
                 models.append(item.model)
 
+        self._check_resolution_in_use(inputs, models)
         roots = _free_roots(models)
         core_fitter = self._core_fitter_for(models, fit_funcs, settings, roots)
         self._check_fit_preconditions(core_fitter)
@@ -977,6 +980,40 @@ class MultiFitter:
             names = ', '.join(f"'{parameter.display_name}'" for parameter in unbounded)
             raise FitPreconditionError(
                 f'{enum.name} requires finite bounds on all free parameters; {names} have none.', unbounded
+            )
+
+    @staticmethod
+    def _check_resolution_in_use(inputs: list[_FitInput], models: list) -> None:
+        """Refuse a run that would vary a model's resolution percentage that acts on none of its datasets.
+
+        A model's percentage (`Model.resolution`) smears only the inputs of
+        the run without a resolution of their own; one that every input
+        replaces with its measured resolution, and that no other parameter of
+        the run depends on, cannot be constrained by the data.
+        """
+        unused, owners = [], []
+        for model in models:
+            parameter = getattr(model, 'resolution', None)
+            if parameter is None or parameter.fixed or not parameter.independent:
+                continue
+            if any(item.model is model and item.resolution_function is None for item in inputs):
+                continue
+            if any(
+                parameter is source
+                for known in models
+                for dependent in known.get_all_parameters()
+                if not dependent.independent
+                for source in dependent.dependency_map.values()
+            ):
+                continue
+            unused.append(parameter)
+            owners.append(f"'{model.name}'")
+        if unused:
+            names = ', '.join(owners)
+            raise FitPreconditionError(
+                f'The resolution of {names} is free, but every dataset fitted with it uses its own measured '
+                'resolution, so the data cannot constrain it. Fix it, or use the constant resolution for a dataset.',
+                unused,
             )
 
     @staticmethod

@@ -528,8 +528,9 @@ class Summary:
         resolution = getattr(dataset, 'resolution_function', None) or getattr(model, 'resolution_function', None)
         resolution_function = 'n/a' if resolution is None else resolution.as_dict()['smearing']
         if resolution_function == 'PercentageFwhm':
-            precentage = resolution.as_dict()['constant']
-            resolution_function = f'{resolution_function} {precentage}%'
+            # A fitted percentage, like the parameter values, to 3 significant figures.
+            percentage = _format_value(resolution.constant, 3)
+            resolution_function = f'{resolution_function} {percentage}%'
         range_min = min(dataset.y)
         range_max = max(dataset.y)
         # File names only: a report is shared, the folders it came from are the author's.
