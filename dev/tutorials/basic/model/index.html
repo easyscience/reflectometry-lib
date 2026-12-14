@@ -2801,6 +2801,8 @@ value of the Q-point.</p>
 <p>This will create a <code>Model</code> instance where the resolution function is
 defined as 1.1% of the Q-point value, which again is the FWHM for the
 smearing.</p>
+<p>The percentage is a fit parameter of the model, <code>m.resolution</code>, fixed by
+default; <code>m.resolution.fixed = False</code> fits it with the other parameters.</p>
 <h3 id="linearspline">LinearSpline</h3>
 <p>Alternatively the FWHM value might be determined and declared directly
 for each measured Q-point. When this is the case the provided Q-points

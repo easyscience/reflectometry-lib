@@ -574,6 +574,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The model&#39;s resolution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fitting-the-percentage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fitting the percentage
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -593,6 +610,17 @@
     <span class="md-ellipsis">
       
         What loading a dataset does to its model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#choosing-between-the-measured-resolution-and-the-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing between the measured resolution and the model's
       
     </span>
   </a>
@@ -2603,6 +2631,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="The model&#39;s resolution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fitting-the-percentage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fitting the percentage
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2622,6 +2667,17 @@
     <span class="md-ellipsis">
       
         What loading a dataset does to its model
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#choosing-between-the-measured-resolution-and-the-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing between the measured resolution and the model's
       
     </span>
   </a>
@@ -2739,7 +2795,7 @@ used for</p>
 <li>simulations, i.e. <code>Project.model_data_for_model_at_index</code> and the
   calculator's <code>reflectity_profile</code> when no other resolution is given;</li>
 <li>any dataset whose own resolution is <code>None</code> (see below);</li>
-<li>the resolution field of the GUI.</li>
+<li>the resolution field of the GUI's Experiment page.</li>
 </ul>
 <p>A project has one calculator for all its models, and the calculator
 keeps one resolution per model, so two contrasts with different measured
@@ -2750,6 +2806,30 @@ keeps them.</p>
 <span class="n">model</span> <span class="o">=</span> <span class="n">Model</span><span class="p">(</span><span class="n">resolution_function</span><span class="o">=</span><span class="n">PercentageFwhm</span><span class="p">(</span><span class="mf">2.0</span><span class="p">))</span>
 <span class="n">model</span><span class="o">.</span><span class="n">resolution_function</span> <span class="o">=</span> <span class="n">PercentageFwhm</span><span class="p">(</span><span class="mf">1.1</span><span class="p">)</span>  <span class="c1"># takes effect at once</span>
 </code></pre></div>
+<h3 id="fitting-the-percentage">Fitting the percentage</h3>
+<p>A <code>PercentageFwhm</code> percentage is also a fit parameter,
+<code>Model.resolution</code> (<code>None</code> when the model's resolution is not a
+percentage). It is fixed by default, with bounds of 0 to 100 %, and is
+fitted, saved, constrained and copied with a contrast like the model's
+scale and background:</p>
+<div class="language-python highlight"><pre><span></span><code><span class="n">model</span><span class="o">.</span><span class="n">resolution</span><span class="o">.</span><span class="n">fixed</span> <span class="o">=</span> <span class="kc">False</span>      <span class="c1"># fit it</span>
+<span class="n">model</span><span class="o">.</span><span class="n">resolution</span><span class="o">.</span><span class="n">min</span><span class="p">,</span> <span class="n">model</span><span class="o">.</span><span class="n">resolution</span><span class="o">.</span><span class="n">max</span> <span class="o">=</span> <span class="mf">1.0</span><span class="p">,</span> <span class="mf">10.0</span>
+<span class="n">model</span><span class="o">.</span><span class="n">resolution</span><span class="o">.</span><span class="n">value</span>              <span class="c1"># the same number as model.resolution_function.constant</span>
+</code></pre></div>
+<p>The parameter is created the first time it is read (the parameter list
+of a model or project reads it), so the throwaway <code>PercentageFwhm(0)</code>
+used for unsmeared curves registers nothing. Writing
+<code>resolution_function.constant</code> past the bounds widens them, as the plain
+number it used to be accepted any value; a project saved with more than
+100 % loads with a wider upper bound.</p>
+<p>Only the percentage is fitted. A measured (<code>Pointwise</code>) resolution is
+what the instrument reports and stays fixed, as in other reflectometry
+packages.</p>
+<p>The percentage acts only on the datasets that follow the model's
+resolution. A fit or sampling run in which every dataset of a model uses
+its own measured resolution, while that model's percentage is free (and
+no other parameter depends on it), is refused with a
+<code>FitPreconditionError</code>: the data could not constrain it.</p>
 <h2 id="a-datasets-own-resolution">A dataset's own resolution</h2>
 <p>A <code>DataSet1D</code> carries the resolution it was measured with in
 <code>resolution_function</code>. Loading a file with a fourth column (<code>sQz</code>,
@@ -2779,14 +2859,32 @@ available as</p>
 the band with it.</p>
 <h3 id="what-loading-a-dataset-does-to-its-model">What loading a dataset does to its model</h3>
 <p>The first dataset loaded onto a model sets the model's background (the
-smallest measured value) and resolution (the dataset's <code>Pointwise</code>, or 5
-% when the file has no resolution column). Later datasets loaded onto
-the same model change nothing on it: they keep their own resolution and
-are fitted with it. Edit <code>model.resolution_function</code> yourself when the
-model should use something else, for instance a percentage for
-simulations while the data keep their measured widths.</p>
+smallest measured value). The model keeps its resolution percentage,
+with its value, bounds and fit state: a measured resolution stays on the
+dataset. Only a model whose resolution is not a percentage (from a
+project saved by an earlier release, or set by hand) is given the
+default 5 % when no other experiment uses it. Later datasets loaded onto
+the same model change nothing on it.</p>
+<p>Earlier releases set the model's resolution to the first dataset's
+<code>Pointwise</code> instead, so a simulation of the model used those widths. It
+now uses the percentage; the fitted and plotted curve of each dataset is
+unchanged.</p>
 <p>Project files store each dataset's resolution next to its arrays, so a
 saved project fits exactly as before it was saved.</p>
+<h3 id="choosing-between-the-measured-resolution-and-the-models">Choosing between the measured resolution and the model's</h3>
+<p>An experiment that stores measured widths can use either:</p>
+<div class="language-python highlight"><pre><span></span><code><span class="n">project</span><span class="o">.</span><span class="n">experiment_has_measured_resolution</span><span class="p">(</span><span class="n">index</span><span class="p">)</span>        <span class="c1"># every dataset (channel) stores widths</span>
+<span class="n">project</span><span class="o">.</span><span class="n">set_experiment_resolution_from_data</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span> <span class="c1"># follow the model's percentage</span>
+<span class="n">project</span><span class="o">.</span><span class="n">set_experiment_resolution_from_data</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>  <span class="c1"># back to the measured widths</span>
+<span class="n">project</span><span class="o">.</span><span class="n">experiment_resolution_kind</span><span class="p">(</span><span class="n">index</span><span class="p">)</span>                 <span class="c1"># 'constant', 'data' or 'other'</span>
+</code></pre></div>
+<p>The switch applies to every spin channel of a polarised experiment, and
+is refused, changing nothing, when one of them stores no widths. The
+widths stay in the dataset's <code>xe</code> meanwhile, so switching back restores
+them. When no dataset of the model follows its percentage any longer, a
+free percentage is fixed. <code>'other'</code> describes what neither choice is: a
+percentage or spline of the dataset's own, a model whose resolution is
+measured, channels that differ.</p>
 <h2 id="one-contrast-from-several-files">One contrast from several files</h2>
 <p>A contrast is often measured as several curves, one per incident angle
 or wavelength band, each with its own resolution. They can be combined
@@ -2803,24 +2901,25 @@ merged this way.</p>
 <ul>
 <li><strong>Mixed with files that have one.</strong> Their points get the model's
   resolution when that is a <code>PercentageFwhm</code>, and the default 5 % FWHM
-  otherwise, and a warning says so. The second case is the common one:
-  after the first measured file the model usually holds that file's
-  <code>Pointwise</code>, so a three-column file appended later is smeared with 5
-  %, not with an extrapolation of the measured widths. Set the merged
-  experiment's <code>resolution_function</code> yourself if that is not what you
-  want.</li>
+  otherwise, and a warning says so. Their widths are written into the
+  merged <code>xe</code>, so the merged experiment uses its measured resolution.
+  Set the merged experiment's <code>resolution_function</code> yourself if that is
+  not what you want.</li>
 <li><strong>None of the files has one.</strong> The merged experiment has no resolution
   of its own (<code>None</code>) and follows the model's, like a single
   three-column file. No warning is emitted.</li>
 </ul>
+<p>Appending to an experiment that follows the model's percentage while it
+stores measured widths (see above) merges those stored widths with the
+new file's, and the experiment keeps following the percentage.</p>
 <p>For scripts working on datasets directly,
 <code>easyreflectometry.data.merge_datasets</code> does the same without a project.</p>
 <h2 id="polarised-experiments">Polarised experiments</h2>
 <p>Each spin channel of a <code>PolarizedDataSet</code> is a <code>DataSet1D</code> and keeps the
 resolution of its own file. The fit and the per-channel model curves use
-it; the model's resolution follows the first channel only for
-simulations and the GUI's resolution field. An earlier release applied
-the first channel's resolution to every channel.</p>
+it; a channel without a resolution column follows the model's
+percentage. An earlier release applied the first channel's resolution to
+every channel.</p>
 <h2 id="getting-an-unsmeared-curve">Getting an unsmeared curve</h2>
 <p>Pass a zero-width resolution to one calculation instead of changing the
 model:</p>
