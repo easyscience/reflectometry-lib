@@ -18,6 +18,13 @@
   `experiment_has_measured_resolution` and `experiment_resolution_kind`
   to query it. The measured widths stay in `xe`, so switching back
   restores them.
+- New: `Project.experiment_resolutions(index)` gives the resolution
+  function that smears each dataset (each spin channel) of an
+  experiment: the dataset's own, else its model's.
+- New: `easyreflectometry.data.datasets_of(experiment)`, the datasets an
+  experiment is made of: each measured spin channel of a
+  `PolarizedDataSet`, else the experiment itself (was private in
+  `project.py`).
 - Changed: loading data keeps the model's resolution percentage, with
   its value, bounds and fit state; a measured resolution goes on the
   dataset only. Previously the first dataset loaded onto a model

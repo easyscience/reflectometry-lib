@@ -249,6 +249,21 @@ class TestExperimentResolution:
         project.set_experiment_resolution_from_data(0, False)
         assert project.experiment_resolution_kind(0) == 'constant'
 
+    def test_resolutions_are_the_dataset_own_else_the_model(self, tmp_path):
+        project = Project()
+        project.models = ModelCollection(_film_model())
+        project.load_polarized_experiment({'pp': _file(tmp_path, 'pp', 0.01), 'mm': _file(tmp_path, 'mm')})
+        experiment = project.experiments[0]
+
+        assert project.experiment_resolutions(0) == [
+            experiment['pp'].resolution_function,
+            project.models[0].resolution_function,
+        ]
+        assert isinstance(project.experiment_resolutions(0)[0], Pointwise)
+
+        experiment.model = None
+        assert project.experiment_resolutions(0) == [experiment['pp'].resolution_function, None]
+
     def test_older_measured_model_converts_without_changing_other_curves(self, tmp_path):
         project = Project()
         project.models = ModelCollection(_film_model())
