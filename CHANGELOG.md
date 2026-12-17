@@ -44,6 +44,12 @@
 
 ## Data and reports
 
+- New: `Project.load_new_experiment` and
+  `Project.load_all_experiments_from_file` take an optional
+  `model_index`, the model to bind the loaded data to. Without it
+  nothing changes: a single dataset goes to the model at its own index
+  (the first model when there is none), the datasets of a multi-dataset
+  file to the current model.
 - New: the summary report has a volume fraction figure, one panel per
   model on a shared z axis (`Summary.save_volume_fraction_plot` for the
   PDF, an interactive plotly figure in the HTML report).
