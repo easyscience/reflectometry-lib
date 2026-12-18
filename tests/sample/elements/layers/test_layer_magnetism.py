@@ -209,12 +209,13 @@ class TestMagnetismThroughCalculator:
         from easyreflectometry.data import DataSet1D
         from easyreflectometry.fitting import MultiFitter
 
-        # Synthesize noiseless pp data from a model with a known moment.
+        # Synthesize noiseless unpolarized data from a model with a known moment:
+        # an unpolarized dataset is fitted against the unpolarized reflectivity.
         truth = _magnetic_model(LayerMagnetism(rho_m=2.5, theta_m=270.0))
         truth.interface = self._interface('refl1d')
-        reflectivity = truth.interface.polarized_reflectivity_profiles(Q, truth.unique_name)['pp']
+        reflectivity = truth.interface().reflectity_profile(Q, truth.unique_name)
         # `ye` holds variances.
-        data = DataSet1D(name='synthetic_pp', x=Q, y=reflectivity, ye=(0.01 * reflectivity) ** 2)
+        data = DataSet1D(name='synthetic_unpolarized', x=Q, y=reflectivity, ye=(0.01 * reflectivity) ** 2)
 
         # Fit a model starting from the wrong moment; only rho_m is free.
         model = _magnetic_model(LayerMagnetism(rho_m=1.0, theta_m=270.0))
@@ -381,8 +382,8 @@ class TestRhoMCoupling:
         from easyreflectometry.fitting import MultiFitter
 
         truth, _ = self._coupled_model()
-        reflectivity = truth.interface().polarized_reflectivity_profiles(Q, truth.unique_name)['pp']
-        data = DataSet1D(name='synthetic_pp', x=Q, y=reflectivity, ye=(0.01 * reflectivity) ** 2)
+        reflectivity = truth.interface().reflectity_profile(Q, truth.unique_name)
+        data = DataSet1D(name='synthetic_unpolarized', x=Q, y=reflectivity, ye=(0.01 * reflectivity) ** 2)
 
         model, film = self._coupled_model()
         moment = film.material.magnetic_moment

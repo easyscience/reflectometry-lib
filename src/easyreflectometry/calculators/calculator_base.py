@@ -227,6 +227,9 @@ class CalculatorBase(metaclass=ABCMeta):
     def polarization_channel(self):
         """The spin channel ('pp', 'pm', 'mp' or 'mm') used by `reflectity_profile` when magnetism is enabled.
 
+        ``None`` (the default) selects no channel: `reflectity_profile` then
+        returns the unpolarized reflectivity, (R++ + R+- + R-+ + R--) / 2.
+
         Note: this state belongs to the currently-active calculator instance; switching
         calculators via the factory constructs a fresh instance and resets it.
         """
@@ -238,7 +241,8 @@ class CalculatorBase(metaclass=ABCMeta):
 
         Parameters
         ----------
-        channel : PolarizationChannel | str
-            One of 'pp', 'pm', 'mp', 'mm' (or the corresponding enum member).
+        channel : PolarizationChannel | str | None
+            One of 'pp', 'pm', 'mp', 'mm' (or the corresponding enum member),
+            or None for the unpolarized reflectivity.
         """
         self._wrapper.polarization_channel = channel

@@ -1,5 +1,18 @@
 # Unreleased
 
+## Magnetism
+
+- Fixed: with magnetism on, `reflectity_profile` (and the fit function
+  of an unpolarized dataset) returned the `pp` spin channel, so a
+  magnetic model's plain curve was R++ and unpolarized data were fitted
+  to R++. It now returns the unpolarized reflectivity, (R++ + R+- +
+  R-+ + R--) / 2, with the background counted once.
+  `polarization_channel` defaults to `None` for this, and returns to it
+  when magnetism is switched off; setting a channel selects that channel
+  as before, and `None` deselects it. Per-channel calculations and
+  polarized fits are unchanged. Projects that fit unpolarized data with
+  a magnetic model will fit to different values. reflectometry-lib#499.
+
 ## Resolution
 
 - New: the constant resolution is a fit parameter, `Model.resolution`

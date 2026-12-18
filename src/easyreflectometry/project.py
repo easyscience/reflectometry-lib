@@ -495,7 +495,7 @@ class Project:
         for model in self._models:
             model.interface = self._calculator
         # Between the reset and the binding the calculator served no model, so
-        # it switched magnetism off and reset the spin channel to pp. Binding
+        # it switched magnetism off and reset the spin channel to None. Binding
         # magnetic layers switches magnetism back on; the channel is restored
         # here, because only this setter knows the reset was temporary.
         if calculator.include_magnetism:
