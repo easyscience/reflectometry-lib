@@ -2555,7 +2555,9 @@ spin channels are available:</p>
   reflectivity of all four channels as a dictionary keyed <code>'pp'</code>,
   <code>'pm'</code>, <code>'mp'</code>, <code>'mm'</code> (in that order).</li>
 <li><code>polarization_channel</code> selects which channel <code>reflectity_profile</code> —
-  and hence fitting — uses (default <code>'pp'</code>).</li>
+  and hence fitting of a dataset without a channel — uses. The default,
+  <code>None</code>, gives the unpolarized reflectivity, (R++ + R+- + R-+ + R--)
+  / 2.</li>
 <li><code>magnetic_sld_profile(model_id)</code> returns the nuclear and magnetic
   scattering length density profiles as a tuple <code>z</code>, <code>sld(z)</code>, <code>rhoM(z)</code>
   (magnetic SLD) and <code>thetaM(z)</code> (magnetic angle).</li>
@@ -5179,7 +5181,11 @@ becomes available in :class:<code>CalculatorFactory</code>.</p>
 <span class="normal">241</span>
 <span class="normal">242</span>
 <span class="normal">243</span>
-<span class="normal">244</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">CalculatorBase</span><span class="p">(</span><span class="n">metaclass</span><span class="o">=</span><span class="n">ABCMeta</span><span class="p">):</span>
+<span class="normal">244</span>
+<span class="normal">245</span>
+<span class="normal">246</span>
+<span class="normal">247</span>
+<span class="normal">248</span></pre></div></td><td class="code"><div><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">CalculatorBase</span><span class="p">(</span><span class="n">metaclass</span><span class="o">=</span><span class="n">ABCMeta</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""A calculator: a thin layer over its wrapper, which reads the models it serves.</span>
 
 <span class="sd">    Every non-abstract subclass registers itself in ``_calculators`` and so</span>
@@ -5395,6 +5401,9 @@ becomes available in :class:<code>CalculatorFactory</code>.</p>
     <span class="k">def</span><span class="w"> </span><span class="nf">polarization_channel</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""The spin channel ('pp', 'pm', 'mp' or 'mm') used by `reflectity_profile` when magnetism is enabled.</span>
 
+<span class="sd">        ``None`` (the default) selects no channel: `reflectity_profile` then</span>
+<span class="sd">        returns the unpolarized reflectivity, (R++ + R+- + R-+ + R--) / 2.</span>
+
 <span class="sd">        Note: this state belongs to the currently-active calculator instance; switching</span>
 <span class="sd">        calculators via the factory constructs a fresh instance and resets it.</span>
 <span class="sd">        """</span>
@@ -5406,8 +5415,9 @@ becomes available in :class:<code>CalculatorFactory</code>.</p>
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
-<span class="sd">        channel : PolarizationChannel | str</span>
-<span class="sd">            One of 'pp', 'pm', 'mp', 'mm' (or the corresponding enum member).</span>
+<span class="sd">        channel : PolarizationChannel | str | None</span>
+<span class="sd">            One of 'pp', 'pm', 'mp', 'mm' (or the corresponding enum member),</span>
+<span class="sd">            or None for the unpolarized reflectivity.</span>
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_wrapper</span><span class="o">.</span><span class="n">polarization_channel</span> <span class="o">=</span> <span class="n">channel</span>
 </code></pre></div></td></tr></table></div>
@@ -5517,6 +5527,8 @@ becomes available in :class:<code>CalculatorFactory</code>.</p>
     <div class="doc doc-contents ">
 
         <p>The spin channel ('pp', 'pm', 'mp' or 'mm') used by <code>reflectity_profile</code> when magnetism is enabled.</p>
+<p><code>None</code> (the default) selects no channel: <code>reflectity_profile</code> then
+returns the unpolarized reflectivity, (R++ + R+- + R-+ + R--) / 2.</p>
 <p>Note: this state belongs to the currently-active calculator instance; switching
 calculators via the factory constructs a fresh instance and resets it.</p>
 <!-- prettier-ignore-start -->
