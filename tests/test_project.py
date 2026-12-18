@@ -997,6 +997,17 @@ class TestProject:
         assert all(isinstance(experiment.resolution_function, Pointwise) for experiment in project.experiments.values())
         assert isinstance(project.models[0].resolution_function, PercentageFwhm)
 
+    @pytest.mark.parametrize('file_name', ['example.ort', 'test_example2.ort'])
+    def test_load_all_experiments_from_file_binds_to_the_given_model(self, file_name):
+        # One dataset or several: with `model_index`, every one is bound to that model
+        global_object.registry.clear()
+        project = Project()
+        project.models = ModelCollection(Model(), Model(), Model())
+
+        project.load_all_experiments_from_file(os.path.join(PATH_STATIC, file_name), model_index=2)
+
+        assert all(experiment.model is project.models[2] for experiment in project.experiments.values())
+
     def test_experimental_data_at_index(self):
         # When
         global_object.registry.clear()
