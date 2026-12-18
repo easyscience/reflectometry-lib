@@ -112,35 +112,53 @@ class TestCalculateChannel:
         fit_func = model.interface.fit_func_for_channel('mm')
         assert_allclose(fit_func(Q, model.unique_name), reference['mm'], rtol=1e-12)
 
-    def test_magnetism_inside_a_repeating_multilayer_raises_instead_of_silently_wrong(self):
-        """refl1d itself does not support repeated magnetic slabs (`profile.repeat`).
+    def test_magnetism_inside_a_repeating_multilayer_matches_the_unrolled_stack(self):
+        """A magnetic `RepeatingMultilayer` gives the same four channels as its layers written out.
 
-        `magnetism.ipynb` documents this as a known limitation; this test pins
-        that the failure is loud (`NotImplementedError`) rather than a silent
-        wrong answer, so the tutorial's claim stays checked against behaviour.
+        refl1d before 1.0.2 raised `NotImplementedError` for repeated magnetic
+        slabs; from 1.0.2 `Repeat` renders a magnetic stack once per repetition.
         """
         from easyreflectometry.sample import RepeatingMultilayer
 
-        vacuum = Material(sld=0, isld=0, name='Vacuum')
-        material = Material(sld=4.0, isld=0, name='Fe')
-        si = Material(sld=2.047, isld=0, name='Si')
-        superphase = Layer(material=vacuum, thickness=0, roughness=0, name='Vacuum Superphase')
-        layer = Layer(
-            material=material,
-            thickness=50,
-            roughness=2,
-            magnetism=LayerMagnetism(rho_m=5.0, theta_m=40.0),
-            name='Fe film',
-        )
-        subphase = Layer(material=si, thickness=0, roughness=3, name='Si Subphase')
-        repeated = RepeatingMultilayer(layer, repetitions=3, name='Repeated Fe')
-        sample = Sample(Multilayer(superphase), repeated, Multilayer(subphase), name='Repeated magnetic sample')
-        model = Model(sample=sample, scale=1, background=0, name='Repeated magnetic model')
-        model.resolution_function = PercentageFwhm(0)
-        model.interface = _refl1d_interface()
+        def build(repeated: bool) -> Model:
+            vacuum = Material(sld=0, isld=0, name='Vacuum')
+            fe = Material(sld=4.0, isld=0, name='Fe')
+            au = Material(sld=4.5, isld=0, name='Au')
+            si = Material(sld=2.047, isld=0, name='Si')
+            superphase = Layer(material=vacuum, thickness=0, roughness=0, name='Vacuum Superphase')
+            subphase = Layer(material=si, thickness=0, roughness=3, name='Si Subphase')
 
-        with pytest.raises(NotImplementedError, match='[Rr]epeat'):
-            model.interface().polarized_reflectivity_profiles(Q, model.unique_name)
+            def bilayer() -> list[Layer]:
+                return [
+                    Layer(
+                        material=fe,
+                        thickness=50,
+                        roughness=2,
+                        magnetism=LayerMagnetism(rho_m=5.0, theta_m=40.0),
+                        name='Fe film',
+                    ),
+                    Layer(material=au, thickness=20, roughness=2, name='Au spacer'),
+                ]
+
+            if repeated:
+                middle = RepeatingMultilayer(bilayer(), repetitions=3, name='Repeated Fe/Au')
+            else:
+                middle = Multilayer(bilayer() + bilayer() + bilayer(), name='Unrolled Fe/Au')
+            sample = Sample(Multilayer(superphase), middle, Multilayer(subphase), name='Fe/Au sample')
+            model = Model(sample=sample, scale=1, background=0, name='Fe/Au model')
+            model.resolution_function = PercentageFwhm(0)
+            model.interface = _refl1d_interface()
+            return model
+
+        repeated = build(repeated=True)
+        unrolled = build(repeated=False)
+        repeated_channels = repeated.interface().polarized_reflectivity_profiles(Q, repeated.unique_name)
+        unrolled_channels = unrolled.interface().polarized_reflectivity_profiles(Q, unrolled.unique_name)
+
+        # The in-plane moment at theta_m=40 gives real spin-flip scattering, so the comparison is not vacuous.
+        assert np.max(unrolled_channels['pm']) > 1e-6
+        for channel in ('pp', 'pm', 'mp', 'mm'):
+            assert_allclose(repeated_channels[channel], unrolled_channels[channel], rtol=1e-10)
 
 
 class TestPolarizedCache:
