@@ -12,7 +12,9 @@ spin channels are available:
   reflectivity of all four channels as a dictionary keyed `'pp'`,
   `'pm'`, `'mp'`, `'mm'` (in that order).
 - `polarization_channel` selects which channel `reflectity_profile` —
-  and hence fitting — uses (default `'pp'`).
+  and hence fitting of a dataset without a channel — uses. The default,
+  `None`, gives the unpolarized reflectivity, (R++ + R+- + R-+ + R--)
+  / 2.
 - `magnetic_sld_profile(model_id)` returns the nuclear and magnetic
   scattering length density profiles as a tuple `z`, `sld(z)`, `rhoM(z)`
   (magnetic SLD) and `thetaM(z)` (magnetic angle).

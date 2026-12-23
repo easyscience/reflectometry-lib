@@ -68,7 +68,7 @@ def test_clearing_the_last_magnetic_layer_switches_magnetism_off():
     _film(model).magnetism = None
 
     assert factory().include_magnetism is False
-    assert factory().polarization_channel is PolarizationChannel.PP
+    assert factory().polarization_channel is None
 
 
 def test_clearing_one_while_another_model_stays_magnetic_keeps_it_on():
@@ -94,7 +94,7 @@ def test_a_structural_removal_switches_magnetism_off_at_the_next_evaluation(remo
     _evaluate(factory, model)
 
     assert factory().include_magnetism is False
-    assert factory().polarization_channel is PolarizationChannel.PP
+    assert factory().polarization_channel is None
 
 
 def test_removing_the_magnetic_model_switches_magnetism_off():
@@ -139,7 +139,7 @@ def test_replacing_magnetic_models_by_non_magnetic_ones_still_resets_the_channel
     project.models = ModelCollection(_model(magnetic=False))
 
     assert calculator.include_magnetism is False
-    assert calculator.polarization_channel is PolarizationChannel.PP
+    assert calculator.polarization_channel is None
 
 
 def test_a_channel_picked_after_a_structural_removal_sees_it():

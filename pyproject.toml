@@ -28,7 +28,7 @@ dependencies = [
   # Imported directly (analysis/bayesian.py, sample/volume_fraction.py); also a hard dependency of refnx, refl1d and bumps
   'scipy',
   'refnx',
-  'refl1d>=1.0.0',
+  'refl1d>=1.0.2',
   # >=1.2: model language resolve_to_blocks and nexus (.orb) I/O verified in 1.2.2
   'orsopy>=1.2',
   'svglib<1.6 ; platform_system=="Linux" or sys_platform == "darwin"',

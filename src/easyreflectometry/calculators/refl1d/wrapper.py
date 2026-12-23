@@ -51,10 +51,16 @@ class Refl1dWrapper(StatelessWrapperBase):
     def calculate(
         self, q_array: np.ndarray, model_id: str | None = None, resolution_function: ResolutionFunction | None = None
     ) -> np.ndarray:
-        """Reflectivity of the model at *q_array*; the selected spin channel when magnetism is on."""
+        """Reflectivity of the model at *q_array*.
+
+        With magnetism on, the selected spin channel, or the unpolarized
+        reflectivity when no channel is selected (the default).
+        """
         model = self._get_model(model_id)
         if self._magnetism:
             reflectivities = self._polarized_reflectivities(q_array, model, resolution_function)
+            if self._polarization_channel is None:
+                return _unpolarized(reflectivities, model.background.value)
             # Copy: the arrays live in the polarized cache and must not be mutated.
             return reflectivities[POLARIZATION_CHANNEL_TO_INDEX[self._polarization_channel]].copy()
 
@@ -198,6 +204,17 @@ def _depth_below_surface(experiment: names.Experiment, z: np.ndarray) -> np.ndar
     slabs = experiment._render_slabs()
     top_interface = float(np.sum(slabs.w[:-1]) + slabs._z_offset)
     return top_interface - z[::-1]
+
+
+def _unpolarized(reflectivities: list[np.ndarray], background: float) -> np.ndarray:
+    """The reflectivity an unpolarized beam with no analyzer measures.
+
+    Half of each incident spin state, each summed over both final states:
+    (R++ + R+- + R-+ + R--) / 2. Every cross-section carries the background
+    once, so the sum carries it twice; one is taken off again. A new array:
+    the cross-sections live in the polarized cache.
+    """
+    return 0.5 * np.sum(reflectivities, axis=0) - background
 
 
 def _kernel_inputs(model: Model, magnetism: bool) -> tuple:

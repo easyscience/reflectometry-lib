@@ -10,7 +10,6 @@ import pytest
 from numpy.testing import assert_allclose
 
 from easyreflectometry.calculators import CalculatorFactory
-from easyreflectometry.calculators import PolarizationChannel
 from easyreflectometry.model import Model
 from easyreflectometry.model import PercentageFwhm
 from easyreflectometry.sample import Layer
@@ -70,7 +69,7 @@ def test_switch_resets_polarization_state():
     interface.switch('refl1d')
 
     calculator = model.interface()
-    assert calculator.polarization_channel is PolarizationChannel.PP
+    assert calculator.polarization_channel is None
     assert calculator.include_magnetism is False
 
 

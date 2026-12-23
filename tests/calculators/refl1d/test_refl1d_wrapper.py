@@ -197,6 +197,41 @@ class TestPolarized:
             assert_allclose(wrapper.calculate(Q), channels[channel.value], rtol=1e-10)
             assert_allclose(wrapper.calculate_channel(Q, None, channel), channels[channel.value], rtol=1e-10)
 
+    def test_calculate_without_a_channel_is_unpolarized(self):
+        # Issue #499: no channel selected means an unpolarized beam and no
+        # analyzer, (R++ + R+- + R-+ + R--) / 2, not the pp channel.
+        model = film_model(rho_m=2.0, theta_m=45.0)
+        model.background.value = 1e-6
+        wrapper = wrapper_for(model, magnetism=True)
+        assert wrapper.polarization_channel is None
+        channels = wrapper.calculate_polarized(Q, None)
+        expected = 0.5 * sum(channels.values()) - model.background.value
+        assert_allclose(wrapper.calculate(Q), expected, rtol=1e-12)
+        assert not np.allclose(wrapper.calculate(Q), channels['pp'], rtol=1e-3)
+        # A channel can be selected and deselected again.
+        wrapper.polarization_channel = 'pp'
+        assert_allclose(wrapper.calculate(Q), channels['pp'], rtol=1e-12)
+        wrapper.polarization_channel = None
+        assert_allclose(wrapper.calculate(Q), expected, rtol=1e-12)
+
+    def test_unpolarized_of_a_collinear_moment_is_the_mean_of_rho_plus_and_minus_rho_m(self):
+        # Moment along the field, in either field direction (issue #499 used
+        # Aguide = thetaM = 90): half of rho + rhoM plus half of rho - rhoM.
+        rho, rho_m = 4.0, 2.0
+        expected = 0.5 * (unpolarized(rho + rho_m) + unpolarized(rho - rho_m))
+        for angle in (270.0, 90.0):
+            model = film_model(rho, rho_m=rho_m, theta_m=angle)
+            model.guide_field_angle.value = angle
+            assert_allclose(wrapper_for(model, magnetism=True).calculate(Q), expected, rtol=1e-4, atol=1e-9)
+
+    def test_unpolarized_with_background_matches_the_non_magnetic_result(self):
+        # The background is in every cross-section once; the unpolarized sum must carry it once.
+        model = film_model(rho_m=0.0)
+        model.background.value = 1e-6
+        magnetic = wrapper_for(model, magnetism=True).calculate(Q)
+        model.sample[1].layers[0].magnetism = None
+        assert_allclose(magnetic, wrapper_for(model).calculate(Q), rtol=1e-6)
+
     def test_zero_magnetic_sld_degenerates_to_the_unpolarized_result(self):
         channels = channels_of(film_model(rho_m=0.0))
         reference = unpolarized(4.0)
@@ -444,7 +479,9 @@ class TestMagnetismFlag:
         assert wrapper.polarization_channel is PolarizationChannel.MM
         wrapper.polarization_channel = 'pm'
         assert wrapper.polarization_channel is PolarizationChannel.PM
-        for bad in ['MM', 'xx', None]:
+        wrapper.polarization_channel = None
+        assert wrapper.polarization_channel is None
+        for bad in ['MM', 'xx', '']:
             with pytest.raises(ValueError):
                 wrapper.polarization_channel = bad
 
@@ -454,6 +491,8 @@ class TestMagnetismFlag:
             wrapper.polarization_channel = 'mm'
         wrapper.polarization_channel = 'pp'
         assert wrapper.polarization_channel is PolarizationChannel.PP
+        wrapper.polarization_channel = None
+        assert wrapper.polarization_channel is None
 
     def test_disabling_magnetism_resets_the_channel_and_keeps_the_moments(self):
         model = film_model(rho_m=2.0, theta_m=45.0)
@@ -463,11 +502,11 @@ class TestMagnetismFlag:
 
         wrapper.magnetism = False
 
-        assert wrapper.polarization_channel is PolarizationChannel.PP
+        assert wrapper.polarization_channel is None
         assert_allclose(wrapper.calculate(Q), unpolarized(4.0), rtol=1e-10)
         # The model still holds the moment: switching back gives the same channels.
         wrapper.magnetism = True
-        assert wrapper.polarization_channel is PolarizationChannel.PP
+        assert wrapper.polarization_channel is None
         for channel, values in wrapper.calculate_polarized(Q, None).items():
             assert_allclose(values, polarized[channel], rtol=1e-10)
 

@@ -76,7 +76,8 @@ class StatelessWrapperBase:
         self._magnetism = False
         # Whether a served model was magnetic when the flag was last set or reconciled.
         self._magnetic_seen = False
-        self._polarization_channel = PolarizationChannel.PP
+        # None: unpolarized (no spin channel selected).
+        self._polarization_channel: PolarizationChannel | None = None
         # Used for every model that has not registered a resolution of its own.
         self._resolution_function = PercentageFwhm()
 
@@ -189,8 +190,8 @@ class StatelessWrapperBase:
         # later removal of magnetism from the models can switch it off.
         self._magnetic_seen = self._has_magnetic_model()
         if not magnetism:
-            # A non-pp channel is only meaningful on the polarized probe path.
-            self._polarization_channel = PolarizationChannel.PP
+            # A spin channel is only meaningful on the polarized probe path.
+            self._polarization_channel = None
 
     def reconcile_magnetism(self) -> None:
         """Switch magnetism off when the served models have just stopped being magnetic.
@@ -210,16 +211,21 @@ class StatelessWrapperBase:
         return any(model.has_magnetism for model in self.models.values())
 
     @property
-    def polarization_channel(self) -> PolarizationChannel:
-        """The spin channel returned by `calculate` when magnetism is enabled."""
+    def polarization_channel(self) -> PolarizationChannel | None:
+        """The spin channel returned by `calculate` when magnetism is enabled.
+
+        ``None`` (the default) selects no channel: `calculate` then returns the
+        unpolarized reflectivity, the mean of the two incident spin states
+        summed over both analyzer states.
+        """
         return self._polarization_channel
 
     @polarization_channel.setter
-    def polarization_channel(self, channel: PolarizationChannel | str) -> None:
-        channel = PolarizationChannel(channel)
+    def polarization_channel(self, channel: PolarizationChannel | str | None) -> None:
+        channel = None if channel is None else PolarizationChannel(channel)
         # First, so that a channel picked after a structural edit is not reset by the next evaluation.
         self.reconcile_magnetism()
-        if channel is not PolarizationChannel.PP and not self._magnetism:
+        if channel not in (None, PolarizationChannel.PP) and not self._magnetism:
             raise ValueError(f"Selecting the '{channel.value}' channel requires magnetism to be enabled.")
         self._polarization_channel = channel
 
