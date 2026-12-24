@@ -1677,7 +1677,7 @@ class Project:
         if dataset.resolution_function is None and self._fill_resolution_for(model) is None:
             dataset.resolution_function = PercentageFwhm()
 
-    def load_new_experiment(self, path: Union[Path, str], data_group=None) -> None:
+    def load_new_experiment(self, path: Union[Path, str], data_group=None, model_index: Optional[int] = None) -> None:
         """Load new experiment.
 
         Parameters
@@ -1687,6 +1687,10 @@ class Project:
         data_group :
             Pre-loaded scipp DataGroup for *path* (avoids re-parsing the
             file). By default, None.
+        model_index : Optional[int]
+            Index of the model to bind the experiment to. By default, None:
+            the model at the new experiment's own index, or the first model
+            when there is none at that index.
         """
         if data_group is None:
             data_group = load_measurement_file(str(path))
@@ -1694,9 +1698,8 @@ class Project:
         new_experiment.source_files = [str(path)]
         new_index = len(self._experiments)
 
-        model_index = 0
-        if new_index < len(self.models):
-            model_index = new_index
+        if model_index is None:
+            model_index = new_index if new_index < len(self.models) else 0
 
         self._apply_experiment_metadata(path, new_experiment, f'Experiment {new_index}', data_group=data_group)
         self._bind_loaded_dataset(new_experiment, self.models[model_index])
@@ -1726,19 +1729,23 @@ class Project:
                 raise
             return 1
 
-    def load_all_experiments_from_file(self, path: Union[Path, str]) -> int:
-        """Load all datasets from a file as separate experiments sharing the current model.
+    def load_all_experiments_from_file(self, path: Union[Path, str], model_index: Optional[int] = None) -> int:
+        """Load all datasets from a file as separate experiments sharing one model.
 
         For a multi-dataset ORSO file (e.g. a multi-angle measurement), each dataset is
-        registered as an independent experiment.  All experiments share the model that is
-        currently selected.  Single-dataset files go through
-        :meth:`load_new_experiment`.  A corrupt ORSO file raises (no silent
-        plain-text fallback).
+        registered as an independent experiment.  All experiments share the model at
+        *model_index* (or the currently selected model when omitted).  Single-dataset
+        files go through :meth:`load_new_experiment`.  A corrupt ORSO file raises (no
+        silent plain-text fallback).
 
         Parameters
         ----------
         path : Union[Path, str]
             Path to the data file.
+        model_index : Optional[int]
+            Index of the model to bind every dataset to. By default, None:
+            the current model for a multi-dataset file, and the choice of
+            :meth:`load_new_experiment` for a single-dataset one.
 
         Returns
         -------
@@ -1749,7 +1756,7 @@ class Project:
 
         data_keys = sorted(data_group['data'].keys())
         if len(data_keys) <= 1:
-            self.load_new_experiment(path, data_group=data_group)
+            self.load_new_experiment(path, data_group=data_group, model_index=model_index)
             return 1
 
         # Every dataset is built before any is added, so a failure adds none.
@@ -1762,7 +1769,7 @@ class Project:
             self._apply_experiment_metadata(path, new_experiment, fallback_name, data_group=data_group, data_key=data_key)
             new_experiments.append(new_experiment)
 
-        model = self.models[self._current_model_index]
+        model = self.models[self._current_model_index if model_index is None else model_index]
         for new_experiment in new_experiments:
             self._bind_loaded_dataset(new_experiment, model)
             self._experiments[len(self._experiments)] = new_experiment

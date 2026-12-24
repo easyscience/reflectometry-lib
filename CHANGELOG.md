@@ -1,5 +1,14 @@
 # Unreleased
 
+## Data
+
+- New: `Project.load_new_experiment` and
+  `Project.load_all_experiments_from_file` take an optional
+  `model_index`, the model to bind the loaded data to. Without it
+  nothing changes: a single dataset goes to the model at its own index
+  (the first model when there is none), the datasets of a multi-dataset
+  file to the current model.
+
 ## Magnetism
 
 - Fixed: with magnetism on, `reflectity_profile` (and the fit function
