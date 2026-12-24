@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import copy
+import operator
 import warnings
+from functools import reduce
 from numbers import Number
 from typing import Optional
 from typing import Union
@@ -78,6 +80,31 @@ COLORS = [
 ]
 
 
+class _SummedParameter(Parameter):
+    """A dependent parameter that adds up its dependencies without asteval.
+
+    Applies to the expression ``'t0 + t1 + ...'`` over every entry of its
+    dependency map in one unit, as `Model.refresh_derived` makes it. Any other
+    dependency is evaluated by core.
+    """
+
+    def _update(self) -> None:
+        if self._independent:
+            return super()._update()
+        sources = list(self._dependency_map.values())
+        if self._clean_dependency_string != ' + '.join(self._dependency_map) or any(
+            source._scalar.unit != self._scalar.unit for source in sources
+        ):
+            return super()._update()
+        variances = [source.variance for source in sources if source.variance is not None]
+        # Not sum(): it compensates float rounding, which the expression does not.
+        self._scalar.value = reduce(operator.add, (source.value for source in sources))
+        self._scalar.variance = reduce(operator.add, variances) if variances else None
+        self._min.value = reduce(operator.add, (source.min for source in sources))
+        self._max.value = reduce(operator.add, (source.max for source in sources))
+        self._notify_observers()
+
+
 class Model(BaseCore):
     """Model is the class that represents the experiment.
 
@@ -149,7 +176,7 @@ class Model(BaseCore):
         # Derived, read-only "calculation" parameter (see `total_thickness`).
         # Rebuilt by every constructor call — including `from_dict` — and
         # deliberately *not* serialized: it is a function of the layers.
-        self._total_thickness = Parameter(
+        self._total_thickness = _SummedParameter(
             display_name='total_thickness',
             value=0.0,
             unit='angstrom',

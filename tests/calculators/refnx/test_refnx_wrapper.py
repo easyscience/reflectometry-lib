@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 EasyScience contributors <https://github.com/easyscience>
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""The refnx wrapper builds its structure from the model on every evaluation.
+"""The refnx wrapper reads the model on every evaluation.
 
 Agreement with independent reference data is in
 ``tests/calculators/test_validation_suite.py``, agreement with the old storage
@@ -9,6 +9,7 @@ wrapper in ``tests/calculators/test_calculator_baselines.py``.
 """
 
 import gc
+import os
 
 import numpy as np
 import pytest
@@ -17,7 +18,9 @@ from numpy.testing import assert_allclose
 from numpy.testing import assert_almost_equal
 from numpy.testing import assert_array_equal
 from refnx import reflect
+from refnx.reflect import reflect_model
 
+from easyreflectometry.calculators.refnx import wrapper as refnx_wrapper
 from easyreflectometry.calculators.refnx.wrapper import RefnxWrapper
 from easyreflectometry.model import LinearSpline
 from easyreflectometry.model import Model
@@ -254,17 +257,164 @@ class TestResolution:
 
 def _captured_x_err(monkeypatch, resolution_function):
     captured = {}
-    real_call = reflect.ReflectModel.__call__
+    real_reflectivity = reflect_model.reflectivity
 
-    def spy(self, x, p=None, x_err=None):
-        captured['x_err'] = x_err
-        assert self.dq_type == 'pointwise'
-        return real_call(self, x, p=p, x_err=x_err)
+    def spy(*args, dq, **kwargs):
+        captured['dq'] = dq
+        return real_reflectivity(*args, dq=dq, **kwargs)
 
-    monkeypatch.setattr(reflect.ReflectModel, '__call__', spy)
+    monkeypatch.setattr(reflect_model, 'reflectivity', spy)
     model = build_model()
     wrapper_for(model).calculate(Q, resolution_function=resolution_function)
-    return captured['x_err']
+    return captured['dq']
+
+
+def layer(sld: float, thickness: float = 20.0, isld: float = 0.0) -> Layer:
+    return Layer(Material(sld, isld), thickness, 3.0)
+
+
+def refnx_reference(model: Model, q, resolution_function) -> np.ndarray:
+    """The curve of refnx's own model of the same structure."""
+    refl_model = reflect.ReflectModel(
+        RefnxWrapper._build_structure(model),
+        scale=model.scale.value,
+        bkg=model.background.value,
+        dq_type='pointwise',
+    )
+    return refl_model(x=q, x_err=refnx_wrapper._x_err(resolution_function, q))
+
+
+RESOLUTIONS = {
+    'none': PercentageFwhm(0.0),
+    'percentage': PercentageFwhm(5.0),
+    'spline': LinearSpline(np.array([0.0, 0.15, 0.3]), np.array([0.0005, 0.002, 0.006])),
+    'pointwise': Pointwise([Q, np.ones_like(Q), (0.01 * Q + 1e-4) ** 2]),
+}
+
+
+def _mixture_layer() -> Layer:
+    return Layer(MaterialMixture(Material(2.0, 0.1), Material(6.0, 0.3), 0.25), 30.0, 2.0)
+
+
+class TestAgainstRefnxModel:
+    @pytest.mark.parametrize('resolution', RESOLUTIONS)
+    @pytest.mark.parametrize(
+        'film, scale, background',
+        [
+            (lambda: layer(4.0), 1.0, 0.0),
+            (_mixture_layer, 1.0, 0.0),
+            (lambda: layer(4.0, isld=0.5), 1.0, 0.0),
+            (lambda: layer(4.0), 0.8, 1e-6),
+        ],
+        ids=['flat', 'mixture', 'absorbing', 'scaled'],
+    )
+    def test_reflectivity_equals_the_refnx_model(self, film, scale, background, resolution):
+        sample = Sample(Multilayer(layer(0.0, 0.0)), Multilayer(film()), Multilayer(layer(2.0, 0.0)))
+        model = Model(sample, scale, background)
+        resolution_function = RESOLUTIONS[resolution]
+        calculated = wrapper_for(model).calculate(Q, resolution_function=resolution_function)
+        assert_array_equal(calculated, refnx_reference(model, Q, resolution_function))
+
+    def test_reflectivity_equals_the_refnx_model_after_edits(self):
+        model = build_model(repetitions=3.0)
+        wrapper = wrapper_for(model)
+        before = wrapper.calculate(Q)
+        model.sample[1].add_layer(layer(3.0))
+        model.sample[1].layers[0].thickness.value = 55.0
+        after = wrapper.calculate(Q)
+        assert not np.array_equal(before, after)
+        assert_array_equal(after, refnx_reference(model, Q, PercentageFwhm()))
+
+    @pytest.mark.parametrize('repetitions, copies', [(0, 1), (1, 1), (1.4, 1), (2.4, 2), (2.6, 3), (3, 3), (-3, 3)])
+    def test_repetitions_are_rounded_like_a_refnx_stack(self, repetitions, copies):
+        model = build_model()
+        model.sample[1].repetitions.min = -10
+        model.sample[1].repetitions.value = repetitions
+        calculated = wrapper_for(model).calculate(Q)
+        assert_array_equal(calculated, refnx_reference(model, Q, PercentageFwhm()))
+        assert refnx_wrapper._slab_array(model).shape == (2 + 2 * copies, 4)
+
+    def test_reflectivity_builds_no_refnx_objects(self, monkeypatch):
+        def fail(*args, **kwargs):
+            raise AssertionError('a refnx object was built')
+
+        monkeypatch.setattr(reflect, 'ReflectModel', fail)
+        monkeypatch.setattr(RefnxWrapper, '_build_structure', fail)
+        model = build_model(repetitions=3.0)
+        assert wrapper_for(model).calculate(Q).shape == Q.shape
+
+    @pytest.mark.parametrize('q', [Q, Q.reshape(5, 5), list(Q), 0.05], ids=['1d', '2d', 'list', 'scalar'])
+    def test_q_shapes_are_preserved(self, q):
+        model = build_model()
+        assert np.shape(wrapper_for(model).calculate(q)) == np.shape(q)
+
+
+class TestMalformedSamples:
+    @pytest.mark.parametrize('layers', [0, 1])
+    def test_too_few_layers_raise(self, layers):
+        sample = Sample(populate_if_none=False)
+        for _ in range(layers):
+            sample.add_assembly(Multilayer(layer(2.0)))
+        model = Model(sample)
+        with pytest.raises(ValueError, match='Layer parameters'):
+            wrapper_for(model).calculate(Q)
+
+    @pytest.mark.parametrize('position, repetitions', [('first', 2), ('last', 2), ('last', 1.4), ('sole', 2)])
+    def test_a_repeated_fronting_or_backing_raises(self, position, repetitions):
+        repeated = RepeatingMultilayer([layer(1.0), layer(2.0)], repetitions)
+        plain = Multilayer(layer(4.0))
+        assemblies = {'first': [repeated, plain], 'last': [plain, repeated], 'sole': [repeated]}[position]
+        model = Model(Sample(*assemblies))
+        with pytest.raises(ValueError, match='first and last assemblies'):
+            wrapper_for(model).calculate(Q)
+
+
+class TestThreadCount:
+    @pytest.mark.parametrize(
+        'slab_points, cores, threads',
+        [
+            (0, 20, 1),
+            (720, 20, 1),
+            (12_240, 20, 1),
+            (15_999, 20, 1),
+            (16_000, 20, 2),
+            (24_000, 20, 2),
+            (67_320, 20, 4),
+            (240_000, 20, 7),
+            (1_000_000, 20, 15),
+            (240_000, None, 1),
+            (240_000, 1, 1),
+            (240_000, 4, 4),
+        ],
+    )
+    def test_thread_count_follows_the_work(self, monkeypatch, slab_points, cores, threads):
+        monkeypatch.setattr(os, 'cpu_count', lambda: cores)
+        assert refnx_wrapper._threads_for(slab_points) == threads
+
+    def test_the_kernel_gets_a_thread_count_for_the_array_it_is_handed(self, monkeypatch):
+        calls = []
+        real_kernel = reflect_model.kernel
+
+        def spy(q, slabs, *args, threads, **kwargs):
+            calls.append((np.size(q), threads))
+            return real_kernel(q, slabs, *args, threads=1, **kwargs)
+
+        monkeypatch.setattr(reflect_model, 'kernel', spy)
+        monkeypatch.setattr(refnx_wrapper, 'THREAD_COST_IN_SLAB_POINTS', 1)
+        monkeypatch.setattr(os, 'cpu_count', lambda: 1_000_000)
+        model = build_model()  # 4 slabs
+        wrapper = wrapper_for(model)
+
+        def handed(points, resolution_function):
+            calls.clear()
+            wrapper.calculate(np.linspace(0.005, 0.3, points), resolution_function=resolution_function)
+            ((size, threads),) = calls
+            assert threads == refnx_wrapper._threads_for(size * 4) > 1
+            return size
+
+        assert handed(25, PercentageFwhm(0.0)) == 25
+        assert handed(25, PercentageFwhm(5.0)) == handed(2000, PercentageFwhm(5.0))
+        assert handed(25, RESOLUTIONS['spline']) == 25 * 17
 
 
 class TestMagnetism:

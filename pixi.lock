@@ -8400,7 +8400,7 @@ packages:
   - plotly
   - pooch
   - refl1d>=1.0.2
-  - refnx
+  - refnx>=0.1.60
   - scipp
   - scipy
   - svglib<1.6 ; sys_platform == 'darwin' or sys_platform == 'linux'

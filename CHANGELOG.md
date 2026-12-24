@@ -1,5 +1,18 @@
 # Unreleased
 
+## Performance
+
+- Changed: a refnx evaluation picks its number of threads from the size
+  of the calculation. It used to start one per core on every call, which
+  cost more than the calculation itself for ordinary datasets. It also
+  no longer builds a refnx object model each time. Results are
+  unchanged. The refnx example fits of EasyReflectometryApp ran 2 to 7.5
+  times faster on a 20-core Windows machine; other platforms have not
+  been measured.
+- Changed: a model with no layers raises `ValueError` from the refnx
+  calculator; it raised `TypeError` before.
+- Changed: refnx 0.1.60 or newer is required.
+
 ## Magnetism
 
 - Fixed: with magnetism on, `reflectity_profile` (and the fit function

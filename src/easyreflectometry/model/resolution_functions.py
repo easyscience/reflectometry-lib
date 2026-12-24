@@ -195,6 +195,10 @@ class Pointwise(ResolutionFunction):
     ORSO ``value_is: FWHM`` support — FWHM columns are converted to sigma at
     load time, so stored values are always sigma squared and saved projects
     round-trip without migration.
+
+    The widths are computed on the first :meth:`smearing` call and kept.
+    Assign a new list to :attr:`q_data_points` to change the data; arrays
+    edited in place after that call are not seen.
     """
 
     def __init__(self, q_data_points: List[np.ndarray]):
@@ -209,6 +213,24 @@ class Pointwise(ResolutionFunction):
         """
         self.q_data_points = q_data_points
 
+    @property
+    def q_data_points(self) -> List[np.ndarray]:
+        """The ``[Qz, R, sQz]`` data the widths come from."""
+        return self._q_data_points
+
+    @q_data_points.setter
+    def q_data_points(self, q_data_points: List[np.ndarray]) -> None:
+        self._q_data_points = q_data_points
+        self._widths_cache = None
+
+    def _widths(self) -> tuple[np.ndarray, np.ndarray]:
+        """``Qz`` and the sigma at each point, computed once for the stored data."""
+        if self._widths_cache is None:
+            Qz = np.asarray(self.q_data_points[0], dtype=float)
+            sQz = np.asarray(self.q_data_points[2], dtype=float)
+            self._widths_cache = (Qz, np.sqrt(sQz))
+        return self._widths_cache
+
     def smearing(self, q: Optional[Union[np.ndarray, float]] = None) -> np.ndarray:
         """Return the resolution sigma interpolated onto ``q``.
 
@@ -221,9 +243,7 @@ class Pointwise(ResolutionFunction):
         hold the same ``Qz`` twice with different widths (overlapping angles),
         which no function of ``q`` can represent but a per-point lookup can.
         """
-        Qz = np.asarray(self.q_data_points[0], dtype=float)
-        sQz = np.asarray(self.q_data_points[2], dtype=float)
-        widths = np.sqrt(sQz)
+        Qz, widths = self._widths()
         if q is None:
             return widths.copy()
         q_eval = np.asarray(q, dtype=float)

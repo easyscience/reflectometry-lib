@@ -118,6 +118,26 @@ class TestPointwise(unittest.TestCase):
         expected = np.interp([0.15, 0.25], self.data_points[0], widths)
         assert np.allclose(resolution_function.smearing([0.15, 0.25]), expected)
 
+    def test_smearing_returns_a_copy(self):
+        resolution_function = Pointwise(q_data_points=self.data_points)
+        for q in (None, self.data_points[0], [0.15, 0.25]):
+            expected = resolution_function.smearing(q).copy()
+            resolution_function.smearing(q)[:] = -1.0
+            np.testing.assert_array_equal(resolution_function.smearing(q), expected)
+
+    def test_widths_are_computed_once(self):
+        resolution_function = Pointwise(q_data_points=self.data_points)
+        resolution_function.smearing()
+        widths = resolution_function._widths()[1]
+        resolution_function.smearing([0.15, 0.25])
+        assert resolution_function._widths()[1] is widths
+
+    def test_new_data_points_are_seen(self):
+        resolution_function = Pointwise(q_data_points=self.data_points)
+        resolution_function.smearing()
+        resolution_function.q_data_points = [[0.1, 0.2], [1.0, 1.0], [0.04, 0.09]]
+        np.testing.assert_allclose(resolution_function.smearing(), [0.2, 0.3])
+
     def test_as_dict(self):
         # When
         resolution_function = Pointwise(q_data_points=self.data_points)

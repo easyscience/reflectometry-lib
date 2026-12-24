@@ -10,9 +10,11 @@ from easyscience import global_object
 from easyscience.variable import Parameter
 
 from easyreflectometry import Project
+from easyreflectometry.constraints import constrain
 from easyreflectometry.constraints import constrain_to_sum
 from easyreflectometry.constraints import derived_parameter
 from easyreflectometry.model import Model
+from easyreflectometry.model.model import _SummedParameter
 from easyreflectometry.sample import Layer
 from easyreflectometry.sample import Material
 from easyreflectometry.sample import Multilayer
@@ -102,6 +104,7 @@ class TestModelTotalThickness:
         model = _model_with_film(40.0, 60.0)
         total = model.total_thickness
         assert total.value == 100.0
+        assert type(total) is _SummedParameter
         assert total.independent is False
         assert total not in model.get_free_parameters()
         with pytest.raises(AttributeError):
@@ -159,6 +162,62 @@ class TestModelTotalThickness:
         reloaded.from_dict(project_dict)
         assert reloaded.models[0].total_thickness.value == before
         assert reloaded.models[0].total_thickness.independent is False
+
+
+class TestSummedParameter:
+    def _sums(self, count):
+        """The sources, and both a summed and a core parameter that depend on them."""
+        sources = [_thickness(10.1 * (index + 1), f's{index}') for index in range(count)]
+        dependency_map = {f't{index}': source for index, source in enumerate(sources)}
+        sums = []
+        for cls in (_SummedParameter, Parameter):
+            total = cls(0.0, unit='angstrom')
+            total.make_dependent_on(' + '.join(dependency_map), dependency_map)
+            sums.append(total)
+        return sources, *sums
+
+    @staticmethod
+    def _fields(parameter):
+        return parameter.value, parameter.variance, parameter.min, parameter.max, str(parameter.unit)
+
+    @pytest.mark.parametrize('count', [2, 3])
+    def test_summed_parameter_matches_the_core_dependency(self, count):
+        sources, summed, core = self._sums(count)
+        assert self._fields(summed) == self._fields(core)
+        assert summed.variance is None
+
+        writes = [(sources[0], 'value', 33.3), (sources[1], 'variance', 0.04)]
+        writes += [(source, 'variance', 0.01) for source in sources]
+        writes += [(sources[0], 'min', 5.0), (sources[1], 'max', 50.0), (sources[1], 'value', 0.7)]
+        for source, field, value in writes:
+            before = self._fields(core)
+            setattr(source, field, value)
+            assert self._fields(core) != before
+            assert self._fields(summed) == self._fields(core)
+
+    def test_summed_parameter_does_not_use_the_interpreter(self):
+        (source, other), summed, _ = self._sums(2)
+
+        def fail(expression):
+            raise AssertionError('asteval was used')
+
+        summed._dependency_interpreter = fail
+        source.value = 40.0
+        assert summed.value == 40.0 + other.value
+
+    def test_summed_parameter_falls_back_on_a_unit_mismatch(self):
+        (source, _), summed, core = self._sums(2)
+        source.convert_unit('nm')
+        source.value = 5.0
+        assert self._fields(summed) == self._fields(core)
+
+    def test_a_constrained_total_uses_its_expression(self):
+        model = _model_with_film(20.0, 30.0)
+        thickness = model.sample[1].layers[0].thickness
+        constrain(model.total_thickness, '2 * a', a=thickness)
+        assert model.total_thickness.value == 40.0
+        thickness.value = 25.0
+        assert model.total_thickness.value == 50.0
 
 
 class TestAssemblyConformalToggles:
