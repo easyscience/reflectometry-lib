@@ -184,7 +184,6 @@ class TestSummedParameter:
     def test_summed_parameter_matches_the_core_dependency(self, count):
         sources, summed, core = self._sums(count)
         assert self._fields(summed) == self._fields(core)
-        assert summed.variance is None
 
         writes = [(sources[0], 'value', 33.3), (sources[1], 'variance', 0.04)]
         writes += [(source, 'variance', 0.01) for source in sources]

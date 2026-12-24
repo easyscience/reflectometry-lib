@@ -274,11 +274,16 @@ def layer(sld: float, thickness: float = 20.0, isld: float = 0.0) -> Layer:
 
 
 def refnx_reference(model: Model, q, resolution_function) -> np.ndarray:
-    """The curve of refnx's own model of the same structure."""
+    """The curve of refnx's own model of the same structure.
+
+    On one thread, as the wrapper runs curves this small: in some refnx builds the
+    last digit depends on the thread count.
+    """
     refl_model = reflect.ReflectModel(
         RefnxWrapper._build_structure(model),
         scale=model.scale.value,
         bkg=model.background.value,
+        threads=1,
         dq_type='pointwise',
     )
     return refl_model(x=q, x_err=refnx_wrapper._x_err(resolution_function, q))
