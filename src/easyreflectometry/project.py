@@ -1733,10 +1733,10 @@ class Project:
         """Load all datasets from a file as separate experiments sharing one model.
 
         For a multi-dataset ORSO file (e.g. a multi-angle measurement), each dataset is
-        registered as an independent experiment.  All experiments share the model that is
-        currently selected.  Single-dataset files go through
-        :meth:`load_new_experiment`.  A corrupt ORSO file raises (no silent
-        plain-text fallback).
+        registered as an independent experiment.  All experiments share the model at
+        *model_index* (or the currently selected model when omitted).  Single-dataset
+        files go through :meth:`load_new_experiment`.  A corrupt ORSO file raises (no
+        silent plain-text fallback).
 
         Parameters
         ----------
