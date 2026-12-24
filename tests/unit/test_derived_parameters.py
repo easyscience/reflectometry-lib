@@ -218,6 +218,15 @@ class TestSummedParameter:
         thickness.value = 25.0
         assert model.total_thickness.value == 50.0
 
+    def test_independent_summed_parameter_delegates_update_to_core(self):
+        _, summed, core = self._sums(2)
+        for parameter in (summed, core):
+            parameter.make_independent()
+            parameter.value = 12.5
+            parameter._update()
+        assert self._fields(summed) == self._fields(core)
+        assert summed.value == 12.5
+
 
 class TestAssemblyConformalToggles:
     def _assembly(self):
