@@ -38234,10 +38234,10 @@ get a clone built from <code>from_dict(as_dict(skip=['unique_name']))</code>.</p
 <span class="w">        </span><span class="sd">"""Load all datasets from a file as separate experiments sharing one model.</span>
 
 <span class="sd">        For a multi-dataset ORSO file (e.g. a multi-angle measurement), each dataset is</span>
-<span class="sd">        registered as an independent experiment.  All experiments share the model that is</span>
-<span class="sd">        currently selected.  Single-dataset files go through</span>
-<span class="sd">        :meth:`load_new_experiment`.  A corrupt ORSO file raises (no silent</span>
-<span class="sd">        plain-text fallback).</span>
+<span class="sd">        registered as an independent experiment.  All experiments share the model at</span>
+<span class="sd">        *model_index* (or the currently selected model when omitted).  Single-dataset</span>
+<span class="sd">        files go through :meth:`load_new_experiment`.  A corrupt ORSO file raises (no</span>
+<span class="sd">        silent plain-text fallback).</span>
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
@@ -43757,10 +43757,10 @@ raises instead of being silently miscounted.</p>
 
         <p>Load all datasets from a file as separate experiments sharing one model.</p>
 <p>For a multi-dataset ORSO file (e.g. a multi-angle measurement), each dataset is
-registered as an independent experiment.  All experiments share the model that is
-currently selected.  Single-dataset files go through
-:meth:<code>load_new_experiment</code>.  A corrupt ORSO file raises (no silent
-plain-text fallback).</p>
+registered as an independent experiment.  All experiments share the model at
+<em>model_index</em> (or the currently selected model when omitted).  Single-dataset
+files go through :meth:<code>load_new_experiment</code>.  A corrupt ORSO file raises (no
+silent plain-text fallback).</p>
 <!-- prettier-ignore-start -->
 
 <!-- prettier-ignore-end -->
@@ -43898,10 +43898,10 @@ the current model for a multi-dataset file, and the choice of
 <span class="w">    </span><span class="sd">"""Load all datasets from a file as separate experiments sharing one model.</span>
 
 <span class="sd">    For a multi-dataset ORSO file (e.g. a multi-angle measurement), each dataset is</span>
-<span class="sd">    registered as an independent experiment.  All experiments share the model that is</span>
-<span class="sd">    currently selected.  Single-dataset files go through</span>
-<span class="sd">    :meth:`load_new_experiment`.  A corrupt ORSO file raises (no silent</span>
-<span class="sd">    plain-text fallback).</span>
+<span class="sd">    registered as an independent experiment.  All experiments share the model at</span>
+<span class="sd">    *model_index* (or the currently selected model when omitted).  Single-dataset</span>
+<span class="sd">    files go through :meth:`load_new_experiment`.  A corrupt ORSO file raises (no</span>
+<span class="sd">    silent plain-text fallback).</span>
 
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
