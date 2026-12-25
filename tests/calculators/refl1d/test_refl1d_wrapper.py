@@ -310,7 +310,7 @@ class TestPolarized:
         wrapper = wrapper_for(model, magnetism=True)
 
         def returning(cross_sections):
-            experiment = patch('easyreflectometry.calculators.refl1d.wrapper.names.Experiment')
+            experiment = patch('easyreflectometry.calculators.refl1d.wrapper.ThreadedExperiment')
             mock = experiment.start()
             mock.return_value.reflectivity.return_value = [(Q, r) for r in cross_sections]
             return experiment

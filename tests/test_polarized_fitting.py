@@ -167,7 +167,7 @@ class TestPolarizedCache:
         model.interface = _refl1d_interface()
         calculator = model.interface()
 
-        with patch.object(refl1d_wrapper.names, 'Experiment', wraps=refl1d_wrapper.names.Experiment) as experiment:
+        with patch.object(refl1d_wrapper, 'ThreadedExperiment', wraps=refl1d_wrapper.ThreadedExperiment) as experiment:
             first = calculator.polarized_reflectivity_profiles(Q, model.unique_name)
             second = calculator.polarized_reflectivity_profiles(Q, model.unique_name)
             assert experiment.call_count == 1
@@ -183,7 +183,7 @@ class TestPolarizedCache:
         model.interface = _refl1d_interface()
         calculator = model.interface()
 
-        with patch.object(refl1d_wrapper.names, 'Experiment', wraps=refl1d_wrapper.names.Experiment) as experiment:
+        with patch.object(refl1d_wrapper, 'ThreadedExperiment', wraps=refl1d_wrapper.ThreadedExperiment) as experiment:
             before = calculator.polarized_reflectivity_profiles(Q, model.unique_name)
             model.sample[1].layers[0].magnetism.rho_m = 3.0
             after = calculator.polarized_reflectivity_profiles(Q, model.unique_name)
@@ -200,7 +200,7 @@ class TestPolarizedCache:
         calculator = model.interface()
         q_pow2 = np.array([0.03125, 0.0625, 0.125, 0.25])  # exact in float32
 
-        with patch.object(refl1d_wrapper.names, 'Experiment', wraps=refl1d_wrapper.names.Experiment) as experiment:
+        with patch.object(refl1d_wrapper, 'ThreadedExperiment', wraps=refl1d_wrapper.ThreadedExperiment) as experiment:
             first = calculator.polarized_reflectivity_profiles(q_pow2, model.unique_name)
             second = calculator.polarized_reflectivity_profiles(q_pow2.astype(np.float32), model.unique_name)
             assert experiment.call_count == 1
@@ -214,7 +214,7 @@ class TestPolarizedCache:
         calculator = model.interface()
         q_other = np.linspace(0.01, 0.2, 30)
 
-        with patch.object(refl1d_wrapper.names, 'Experiment', wraps=refl1d_wrapper.names.Experiment) as experiment:
+        with patch.object(refl1d_wrapper, 'ThreadedExperiment', wraps=refl1d_wrapper.ThreadedExperiment) as experiment:
             calculator.polarized_reflectivity_profiles(Q, model.unique_name)
             calculator.polarized_reflectivity_profiles(q_other, model.unique_name)
             assert experiment.call_count == 2
