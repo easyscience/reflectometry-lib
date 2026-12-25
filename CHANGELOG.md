@@ -12,6 +12,11 @@
 - Changed: a model with no layers raises `ValueError` from the refnx
   calculator; it raised `TypeError` before.
 - Changed: refnx 0.1.60 or newer is required.
+- Changed: a refl1d evaluation, magnetic or not, spreads its
+  reflectivity and resolution kernels over several threads when the
+  calculation is large enough to gain from it. Results are unchanged.
+  This needs refl1d's default numba backend; with another backend refl1d
+  runs on one thread as before.
 
 ## Data
 

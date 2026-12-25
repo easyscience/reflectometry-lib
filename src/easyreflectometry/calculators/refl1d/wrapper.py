@@ -16,6 +16,8 @@ from ..polarization import POLARIZATION_CHANNEL_TO_INDEX
 from ..stateless_wrapper_base import StatelessWrapperBase
 from ..stateless_wrapper_base import repeats_of
 from ..stateless_wrapper_base import value_of
+from .threaded_kernels import ThreadedExperiment
+from .threaded_kernels import ThreadedQProbe
 
 if TYPE_CHECKING:
     from easyreflectometry.model import Model
@@ -43,7 +45,8 @@ class Refl1dWrapper(StatelessWrapperBase):
     The sample is built from :func:`_kernel_inputs` alone: one tuple of plain
     numbers holding everything the kernel consumes. That tuple is also the
     model part of the key of the polarized cache, so an input cannot reach the
-    kernel without reaching the key.
+    kernel without reaching the key. The kernels run on as many threads as the
+    calculation is worth; see :mod:`.threaded_kernels`.
     """
 
     supports_magnetism = True
@@ -68,7 +71,7 @@ class Refl1dWrapper(StatelessWrapperBase):
         # smearing() returns sigma, which is exactly what refl1d's probe.dQ expects.
         dq_array = self._resolution_for(model.unique_name, resolution_function).smearing(q_array)
         probe = _probe(q_array, dq_array, inputs, oversampled_regions=_oversampled_regions(q_array, dq_array))
-        _, reflectivity = names.Experiment(probe=probe, sample=_build_sample(inputs)).reflectivity()
+        _, reflectivity = ThreadedExperiment(probe=probe, sample=_build_sample(inputs)).reflectivity()
         return reflectivity
 
     def calculate_polarized(
@@ -104,7 +107,7 @@ class Refl1dWrapper(StatelessWrapperBase):
             return entry.cache[grid]
 
         probe = _polarized_probe(q_array, dq_array, inputs)
-        reflectivities = [r for _, r in names.Experiment(probe=probe, sample=_build_sample(inputs)).reflectivity()]
+        reflectivities = [r for _, r in ThreadedExperiment(probe=probe, sample=_build_sample(inputs)).reflectivity()]
         if len(reflectivities) != 4:
             raise RuntimeError(f'refl1d returned {len(reflectivities)} polarized cross-sections; expected 4.')
         for channel, index in POLARIZATION_CHANNEL_TO_INDEX.items():
@@ -286,7 +289,7 @@ def _oversampled_regions(q_array: np.ndarray, dq_array: np.ndarray) -> list[name
 def _probe(q_array: np.ndarray, dq_array: np.ndarray, inputs: tuple, polarized: bool = False, **options) -> names.QProbe:
     """A probe at the model's scale and background; *options* go to `QProbe`."""
     _, scale, background, *_ = inputs
-    probe = names.QProbe(Q=q_array, dQ=dq_array, intensity=scale, background=background, **options)
+    probe = ThreadedQProbe(Q=q_array, dQ=dq_array, intensity=scale, background=background, **options)
     if polarized:
         # `PolarizedQProbe` reads `theta_offset` off each of its probes; a plain
         # `QProbe` never sets it.

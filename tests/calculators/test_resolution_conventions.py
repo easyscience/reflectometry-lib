@@ -22,9 +22,9 @@ See GitHub issue #367 for background.
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose
-from refl1d import names
 from refnx.reflect import reflect_model
 
+from easyreflectometry.calculators.refl1d import wrapper as refl1d_wrapper
 from easyreflectometry.calculators.refl1d.wrapper import Refl1dWrapper
 from easyreflectometry.calculators.refnx.wrapper import RefnxWrapper
 from easyreflectometry.model import Model
@@ -76,13 +76,13 @@ def _capture_refnx_x_err(monkeypatch, resolution_function):
 def _capture_refl1d_dq(monkeypatch, resolution_function):
     """Run Refl1dWrapper.calculate and return the dQ handed to refl1d's QProbe."""
     captured = {}
-    real_qprobe = names.QProbe
+    real_qprobe = refl1d_wrapper.ThreadedQProbe
 
     def spy(**kwargs):
         captured['dQ'] = np.asarray(kwargs['dQ'], dtype=float)
         return real_qprobe(**kwargs)
 
-    monkeypatch.setattr(names, 'QProbe', spy)
+    monkeypatch.setattr(refl1d_wrapper, 'ThreadedQProbe', spy)
 
     wrapper, model = _build(Refl1dWrapper())
     wrapper.set_resolution_function(resolution_function)
