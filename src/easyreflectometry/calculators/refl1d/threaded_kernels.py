@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
-from types import SimpleNamespace
 
 import numpy as np
 from refl1d import backends
@@ -44,13 +44,17 @@ class ThreadedExperiment(names.Experiment):
     """An experiment that evaluates the reflectivity amplitude on several threads."""
 
     def _reflamp(self):
-        kernels = _nogil_kernels()
-        if kernels is None or 'calc_r' in self._cache:
+        if 'calc_r' in self._cache or backends.backend.__name__ != 'refl1d.lib.numba':
             return super()._reflamp()
         slabs = self._render_slabs()
         calc_q = self.probe.calc_Q
-        amplitude = _magnetic_amplitude if slabs.ismagnetic else _amplitude
-        self._cache['calc_r'] = calc_q, amplitude(kernels, -calc_q / 2, slabs, self.probe)
+        if slabs.ismagnetic:
+            kernel = _nogil_kernel('magnetic_amplitude')
+            amplitude = _magnetic_amplitude(kernel, -calc_q / 2, slabs, self.probe)
+        else:
+            kernel = _nogil_kernel('reflectivity_amplitude')
+            amplitude = _amplitude(kernel, -calc_q / 2, slabs, self.probe)
+        self._cache['calc_r'] = calc_q, amplitude
         return self._cache['calc_r']
 
 
@@ -58,86 +62,119 @@ class ThreadedQProbe(names.QProbe):
     """A probe that smears the reflectivity on several threads."""
 
     def _apply_resolution(self, Qin, Rin, interpolation):
-        kernels = _nogil_kernels()
-        if kernels is None or interpolation or self.resolution != 'normal' or np.iscomplexobj(Rin):
+        kernel = _nogil_kernel('convolve_gaussian')
+        if kernel is None or interpolation or self.resolution != 'normal' or np.iscomplexobj(Rin):
             return super()._apply_resolution(Qin, Rin, interpolation)
         q_in, r_in, q, dq = (np.ascontiguousarray(values, 'd') for values in (Qin, Rin, self.Q, self.dQ))
         smeared = np.empty_like(q)
 
         def smear(chunk: slice) -> None:
-            kernels.convolve_gaussian(q_in, r_in, q[chunk], dq[chunk], smeared[chunk])
+            kernel(q_in, r_in, q[chunk], dq[chunk], smeared[chunk])
 
         # The window of a point holds more kernel points the wider its resolution.
-        half_width = _WINDOW_HALF_WIDTH * dq
+        half_width = _WINDOW_HALF_WIDTH * np.maximum(dq, 0.0)
         window = np.searchsorted(q_in, q + half_width) - np.searchsorted(q_in, q - half_width)
         _run_in_chunks(smear, (window + 1.0) * WINDOW_POINT_NS)
         return self.Q, smeared
 
 
-def _amplitude(kernels: SimpleNamespace, kz: np.ndarray, slabs, probe) -> np.ndarray:
+def _amplitude(kernel: Callable, kz: np.ndarray, slabs, probe) -> np.ndarray:
     """What `refl1d.sample.reflectivity.reflectivity_amplitude` returns for *slabs*."""
-    depth, sigma, rho, irho = (np.ascontiguousarray(v, 'd') for v in (slabs.w, slabs.sigma, slabs.rho, slabs.irho))
+    depth, sigma, rho, irho, kz = (np.ascontiguousarray(v, 'd') for v in (slabs.w, slabs.sigma, slabs.rho, slabs.irho, kz))
     irho = abs(irho) + 1e-30
     rho_index = np.zeros(kz.shape, 'i')
     amplitude = np.empty(kz.shape, 'D')
 
     def evaluate(chunk: slice) -> None:
-        kernels.reflectivity_amplitude(depth, sigma, rho, irho, kz[chunk], rho_index[chunk], amplitude[chunk])
+        kernel(depth, sigma, rho, irho, kz[chunk], rho_index[chunk], amplitude[chunk])
 
     _run_in_chunks(evaluate, np.full(len(kz), float(len(depth) * SLAB_POINT_NS)))
     return amplitude
 
 
-def _magnetic_amplitude(kernels: SimpleNamespace, kz: np.ndarray, slabs, probe) -> tuple[np.ndarray, ...]:
+def _magnetic_amplitude(kernel: Callable, kz: np.ndarray, slabs, probe) -> tuple[np.ndarray, ...]:
     """What `refl1d.sample.reflectivity.magnetic_amplitude` returns for *slabs*: (mm, mp, pm, pp)."""
-    depth, sigma, rho, irho = (np.ascontiguousarray(v, 'd') for v in (slabs.w, slabs.sigma, slabs.rho[0], slabs.irho[0]))
+    depth, sigma, rho, irho, kz = (
+        np.ascontiguousarray(v, 'd') for v in (slabs.w, slabs.sigma, slabs.rho[0], slabs.irho[0], kz)
+    )
     sld_b, u1, u3 = refl1d_kernels.calculate_u1_u3(probe.H.value, slabs.rhoM, slabs.thetaM, -probe.Aguide.value)
     rho_index = np.zeros(kz.shape, 'i')
     pp, pm, mp, mm = (np.empty(kz.shape, 'D') for _ in range(4))
 
     def evaluate(chunk: slice) -> None:
-        kernels.magnetic_amplitude(
-            depth, sigma, rho, irho, sld_b, u1, u3, kz[chunk], rho_index[chunk], pp[chunk], pm[chunk], mp[chunk], mm[chunk]
-        )
+        kernel(depth, sigma, rho, irho, sld_b, u1, u3, kz[chunk], rho_index[chunk], pp[chunk], pm[chunk], mp[chunk], mm[chunk])
 
     _run_in_chunks(evaluate, np.full(len(kz), float(len(depth) * MAGNETIC_SLAB_POINT_NS)))
     return mm, mp, pm, pp
 
 
-def _nogil_kernels() -> SimpleNamespace | None:
-    """The kernels of refl1d's numba backend, callable without the GIL; None for another backend."""
+_COMPILE_LOCK = threading.Lock()
+_COMPILED: tuple[object, dict[str, Callable]] = (None, {})
+
+
+def _wrap_reflectivity(target: Callable) -> Callable:
+    def amplitude(depth, sigma, rho, irho, kz, rho_index, r):  # pragma: no cover - compiled by numba
+        target(depth, sigma, rho, irho, kz, rho_index, r)
+
+    return amplitude
+
+
+def _wrap_magnetic(target: Callable) -> Callable:
+    def magnetic(depth, sigma, rho, irho, sld_b, u1, u3, kz, rho_index, pp, pm, mp, mm):  # pragma: no cover - compiled by numba
+        target(depth, sigma, rho, irho, sld_b, u1, u3, kz, rho_index, pp, pm, mp, mm)
+
+    return magnetic
+
+
+def _wrap_convolve(target: Callable) -> Callable:
+    def convolve(q_in, r_in, q, dq, smeared):  # pragma: no cover - compiled by numba
+        target(q_in, r_in, q, dq, smeared)
+
+    return convolve
+
+
+_KERNEL_WRAPPERS = {
+    'reflectivity_amplitude': _wrap_reflectivity,
+    'magnetic_amplitude': _wrap_magnetic,
+    'convolve_gaussian': _wrap_convolve,
+}
+
+
+def _nogil_kernel(name: str) -> Callable | None:
+    """One kernel of refl1d's numba backend, eagerly compiled without the GIL; None for another backend."""
+    global _COMPILED
     backend = backends.backend
-    return _compile_nogil(backend) if backend.__name__ == 'refl1d.lib.numba' else None
+    if backend.__name__ != 'refl1d.lib.numba':
+        return None
+    cached_backend, kernels = _COMPILED
+    if cached_backend is backend and name in kernels:
+        return kernels[name]
+    with _COMPILE_LOCK:
+        cached_backend, kernels = _COMPILED
+        if cached_backend is not backend:
+            kernels = {}
+        if name not in kernels:
+            kernels = {**kernels, name: _compile_nogil(backend, name)}
+            _COMPILED = (backend, kernels)
+        return kernels[name]
 
 
-@lru_cache(maxsize=1)
-def _compile_nogil(backend) -> SimpleNamespace:
+def _compile_nogil(backend, name: str) -> Callable:
     # Not `cache=True`: numba would keep serving the compiled code of an older
     # refl1d after an upgrade, because only this file is checked for changes.
     import numba
 
-    reflectivity_amplitude = backend.reflectivity_amplitude
-    magnetic_amplitude = backend.magnetic_amplitude
-    convolve_gaussian = backend.convolve_gaussian
-
-    @numba.njit(nogil=True)
-    def amplitude(depth, sigma, rho, irho, kz, rho_index, r):
-        reflectivity_amplitude(depth, sigma, rho, irho, kz, rho_index, r)
-
-    @numba.njit(nogil=True)
-    def magnetic(depth, sigma, rho, irho, sld_b, u1, u3, kz, rho_index, pp, pm, mp, mm):
-        magnetic_amplitude(depth, sigma, rho, irho, sld_b, u1, u3, kz, rho_index, pp, pm, mp, mm)
-
-    @numba.njit(nogil=True)
-    def convolve(q_in, r_in, q, dq, smeared):
-        convolve_gaussian(q_in, r_in, q, dq, smeared)
-
-    return SimpleNamespace(reflectivity_amplitude=amplitude, magnetic_amplitude=magnetic, convolve_gaussian=convolve)
+    target = getattr(backend, name)
+    wrapper = _KERNEL_WRAPPERS[name](target)
+    signatures = getattr(target, 'nopython_signatures', ())
+    if signatures:
+        return numba.njit(signatures[0], nogil=True)(wrapper)
+    return numba.njit(nogil=True)(wrapper)  # pragma: no cover - untyped numba backend
 
 
 def _threads_for(work_ns: float) -> int:
     """The number of threads that is fastest for *work_ns* of kernel work."""
-    return max(1, min(os.cpu_count() or 1, int(math.sqrt(work_ns / THREAD_NS))))
+    return max(1, min(os.cpu_count() or 1, int(math.sqrt(max(0.0, work_ns) / THREAD_NS))))
 
 
 def _run_in_chunks(kernel: Callable[[slice], None], work_ns: np.ndarray) -> None:

@@ -120,6 +120,65 @@ class TestAgainstRefl1d:
             for result in pool.map(evaluate, range(40)):
                 assert_array_equal(result, expected)
 
+    @pytest.mark.parametrize('polarized', [False, True])
+    def test_float32_q_without_oversampling_matches_refl1d(self, seven_threads, polarized):
+        q = Q.astype(np.float32)
+        dq = (0.02 * Q).astype(np.float32)
+        sample = magnetic_sample if polarized else plain_sample
+
+        def make_probe(kind):
+            if not polarized:
+                return kind(Q=q, dQ=dq, intensity=0.9, background=1e-7)
+            probes = [kind(Q=q, dQ=dq, intensity=0.9, background=1e-7) for _ in range(4)]
+            for probe in probes:
+                probe.theta_offset = names.Parameter.default(0, name='theta_offset')
+            return names.PolarizedQProbe(xs=probes, name='polarized', Aguide=250.0, H=0.5)
+
+        expected = names.Experiment(probe=make_probe(names.QProbe), sample=sample()).reflectivity()
+        threaded = ThreadedExperiment(probe=make_probe(ThreadedQProbe), sample=sample()).reflectivity()
+        if polarized:
+            for channel, reference in zip(threaded, expected):
+                assert_array_equal(channel, reference)
+        else:
+            assert_array_equal(threaded, expected)
+
+    def test_negative_dq_matches_refl1d(self):
+        dq = -0.02 * Q
+        expected = names.Experiment(probe=names.QProbe(Q=Q, dQ=dq), sample=plain_sample()).reflectivity()
+        threaded = ThreadedExperiment(probe=ThreadedQProbe(Q=Q, dQ=dq), sample=plain_sample()).reflectivity()
+        assert_array_equal(threaded, expected)
+
+
+class TestKernelCompilation:
+    def test_kernels_compile_eagerly_and_independently(self, monkeypatch):
+        monkeypatch.setattr(threaded_kernels, '_COMPILED', (None, {}))
+        compiled = []
+        real_compile = threaded_kernels._compile_nogil
+
+        def spy(backend, name):
+            compiled.append(name)
+            return real_compile(backend, name)
+
+        monkeypatch.setattr(threaded_kernels, '_compile_nogil', spy)
+
+        amp = threaded_kernels._nogil_kernel('reflectivity_amplitude')
+        assert compiled == ['reflectivity_amplitude']
+        assert len(amp.overloads) == 1
+        assert amp.targetoptions['nogil'] is True
+
+        # Concurrent lookups for the same uncompiled kernel compile it only once.
+        barrier = threading.Barrier(4)
+
+        def fetch(_):
+            barrier.wait()
+            return threaded_kernels._nogil_kernel('convolve_gaussian')
+
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(fetch, range(4)))
+        assert compiled == ['reflectivity_amplitude', 'convolve_gaussian']
+        assert all(result is results[0] for result in results)
+        assert len(results[0].overloads) == 1
+
 
 class TestChunks:
     @staticmethod
@@ -162,7 +221,7 @@ class TestChunks:
 
     @pytest.mark.parametrize(
         'work_us, cores, threads',
-        [(0, 20, 1), (599, 20, 1), (600, 20, 2), (15_000, 20, 10), (1e6, 20, 20), (1e6, 4, 4), (1e6, None, 1)],
+        [(-100, 20, 1), (0, 20, 1), (599, 20, 1), (600, 20, 2), (15_000, 20, 10), (1e6, 20, 20), (1e6, 4, 4), (1e6, None, 1)],
     )
     def test_thread_count_follows_the_work(self, monkeypatch, work_us, cores, threads):
         monkeypatch.setattr(os, 'cpu_count', lambda: cores)
@@ -171,5 +230,9 @@ class TestChunks:
     def test_a_forked_process_gets_its_own_pool(self):
         own = threaded_kernels._pool(os.getpid())
         assert threaded_kernels._pool(os.getpid()) is own
-        assert threaded_kernels._pool(-1) is not own
-        threaded_kernels._pool.cache_clear()
+        other = threaded_kernels._pool(-1)
+        try:
+            assert other is not own
+        finally:
+            other.shutdown(wait=True)
+            threaded_kernels._pool.cache_clear()
