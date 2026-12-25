@@ -7,6 +7,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -213,6 +214,20 @@ class TestChunks:
         with pytest.raises(RuntimeError, match='kernel failed'):
             threaded_kernels._run_in_chunks(kernel, np.ones(3))
         assert sorted(finished) == [0, 2]
+
+    def test_submission_failure_waits_for_all_accepted_chunks(self, monkeypatch):
+        monkeypatch.setattr(threaded_kernels, '_threads_for', lambda _: 4)
+        first, second = Mock(), Mock()
+        first.exception.return_value = ValueError('kernel failed')
+        second.exception.return_value = None
+        pool = Mock(spec=ThreadPoolExecutor)
+        pool.submit.side_effect = [first, second, RuntimeError('submission failed')]
+        monkeypatch.setattr(threaded_kernels, '_pool', lambda _: pool)
+
+        with pytest.raises(RuntimeError, match='submission failed'):
+            threaded_kernels._run_in_chunks(Mock(), np.ones(4))
+        first.exception.assert_called_once_with()
+        second.exception.assert_called_once_with()
 
     def test_small_work_stays_on_the_calling_thread(self):
         callers = []

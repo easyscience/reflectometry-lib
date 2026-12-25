@@ -191,11 +191,14 @@ def _run_in_chunks(kernel: Callable[[slice], None], work_ns: np.ndarray) -> None
     inner = np.searchsorted(done - 0.5 * work_ns, done[-1] * np.arange(1, threads) / threads)
     edges = [0, *inner.tolist(), len(work_ns)]
     first, *others = [slice(start, stop) for start, stop in zip(edges, edges[1:]) if stop > start]
-    futures = [_pool(os.getpid()).submit(kernel, chunk) for chunk in others]
+    pool = _pool(os.getpid())
+    futures = []
     try:
+        for chunk in others:
+            futures.append(pool.submit(kernel, chunk))
         kernel(first)
     finally:
-        # The kernels write into arrays of the caller: never leave one running.
+        # Workers write into the caller's arrays. Wait even if a later submission failed.
         errors = [future.exception() for future in futures]
     for error in errors:
         if error is not None:
