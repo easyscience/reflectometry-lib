@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 from refl1d import names
-from refnx import reflect
+from refnx.reflect import reflect_model
 
 from easyreflectometry.calculators.refl1d.wrapper import Refl1dWrapper
 from easyreflectometry.calculators.refnx.wrapper import RefnxWrapper
@@ -59,18 +59,18 @@ def _build(wrapper):
 def _capture_refnx_x_err(monkeypatch, resolution_function):
     """Run RefnxWrapper.calculate and return the x_err handed to refnx."""
     captured = {}
-    real_call = reflect.ReflectModel.__call__
+    real_reflectivity = reflect_model.reflectivity
 
-    def spy(self, x, p=None, x_err=None):
-        captured['x_err'] = x_err
-        return real_call(self, x, p=p, x_err=x_err)
+    def spy(*args, dq, **kwargs):
+        captured['dq'] = dq
+        return real_reflectivity(*args, dq=dq, **kwargs)
 
-    monkeypatch.setattr(reflect.ReflectModel, '__call__', spy)
+    monkeypatch.setattr(reflect_model, 'reflectivity', spy)
 
     wrapper, model = _build(RefnxWrapper())
     wrapper.set_resolution_function(resolution_function)
     wrapper.calculate(Q, model.unique_name)
-    return captured['x_err']
+    return captured['dq']
 
 
 def _capture_refl1d_dq(monkeypatch, resolution_function):
