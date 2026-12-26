@@ -27,6 +27,8 @@ from easyscience.variable import Parameter
 from easyreflectometry._bumps_constraints import NON_BUMPS_ERROR
 from easyreflectometry._bumps_constraints import applied as _constraints_applied
 from easyreflectometry._bumps_constraints import is_applied as _constraints_active
+from easyreflectometry._bumps_mapper import population_mapper
+from easyreflectometry.calculators.batch import Batch
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.data import PolarizedDataSet
 from easyreflectometry.fit_settings import FitSettings
@@ -78,6 +80,28 @@ class _ConstrainedEasyScienceMultiFitter(EasyScienceMultiFitter):
                 return original(*args, **kwargs)
 
         return fit_with_constraints
+
+    def _fit_function_wrapper(self, real_x=None, flatten: bool = True) -> Callable:
+        """The function an engine minimises, calculating all datasets of an evaluation together.
+
+        Whether that is worth it depends on the sizes of the datasets, which a
+        fit does not change: the first evaluation decides for the rest.
+        """
+        evaluate = super()._fit_function_wrapper(real_x, flatten=flatten)
+        if len(self._fit_functions) < 2:
+            return evaluate
+        together = True
+
+        def evaluate_datasets(x, **kwargs):
+            nonlocal together
+            if not together:
+                return evaluate(x, **kwargs)
+            batch = Batch()
+            result = batch.evaluate([functools.partial(evaluate, x, **kwargs)])[0]
+            together = batch.ran_together
+            return result
+
+        return evaluate_datasets
 
 
 def _prepare_fit_arrays(
@@ -627,7 +651,12 @@ class MultiFitter:
         return None
 
     @contextlib.contextmanager
-    def _constraints(self, explicit: Callable | None, fitter: EasyScienceMultiFitter | None = None):
+    def _constraints(
+        self,
+        explicit: Callable | None,
+        fitter: EasyScienceMultiFitter | None = None,
+        mapper_factory: Callable | None = None,
+    ):
         """Make any inequality constraints active for the duration of the block.
 
         The penalties are attached to the BUMPS problem as it is built (see
@@ -643,6 +672,9 @@ class MultiFitter:
         fitter : EasyScienceMultiFitter | None, optional
             The fitter whose minimizer is about to run, when it is not this
             one's — ``fit_polarized`` builds its own. By default, None.
+        mapper_factory : Callable | None, optional
+            Builds the mapper a BUMPS driver evaluates populations with. By
+            default, None (BUMPS' own).
         """
         factory = self._resolve_constraints_factory(explicit)
         if factory is not None:
@@ -650,24 +682,24 @@ class MultiFitter:
             package = getattr(minimizer, 'package', None)
             if package != 'bumps':
                 raise ValueError(NON_BUMPS_ERROR.format(package=package))
-        with _constraints_applied(factory):
+        with _constraints_applied(factory, mapper_factory):
             yield
 
     @staticmethod
-    def _keep_constraints_on_extend(sampler: Sampler, factory: Callable | None) -> None:
-        """Re-enter the constraints context around ``sampler.extend()``.
+    def _keep_constraints_on_extend(sampler: Sampler, factory: Callable | None, mapper_factory: Callable | None = None) -> None:
+        """Re-enter the constraints and mapper context around ``sampler.extend()``.
 
-        The factory is current only for the duration of the sampling call that
+        They are current only for the duration of the sampling call that
         built the problem; without this a continued chain would silently sample
-        an unpenalised posterior.
+        an unpenalised posterior, and do so point by point.
         """
-        if factory is None:
+        if factory is None and mapper_factory is None:
             return
         original = sampler.extend
 
         @functools.wraps(original)
         def extend(*args, **kwargs):
-            with _constraints_applied(factory):
+            with _constraints_applied(factory, mapper_factory):
                 return original(*args, **kwargs)
 
         sampler.extend = extend
@@ -1264,6 +1296,7 @@ class MultiFitter:
         progress_callback: Callable[..., Any] | None = None,
         abort_test: Callable[[], bool] | None = None,
         constraints_factory: Callable | None = None,
+        parallel: bool = True,
     ) -> dict:
         """Run Bayesian MCMC sampling on reflectometry data using the DREAM sampler.
 
@@ -1292,6 +1325,10 @@ class MultiFitter:
             :mod:`easyreflectometry.inequality_constraints`); the posterior is
             penalised in the infeasible region. Defaults to what
             :attr:`constraints_factory_provider` returns.
+        :param parallel: Calculate the points of a DREAM generation together, on
+            several threads. The likelihoods are the same either way; ``False``
+            calculates one point after another. Also applies to
+            ``fitter.sampler.extend()``.
         :return: Dictionary with keys ``'draws'``, ``'param_names'``, ``'state'``,
             and ``'logp'``.
         :raises RuntimeError: If the current minimizer is not a BUMPS instance.
@@ -1352,14 +1389,15 @@ class MultiFitter:
         # Resolved once and passed on as the explicit factory, so building it
         # (which resolves every constraint's parameter paths) happens once.
         factory = self._resolve_constraints_factory(constraints_factory)
-        with self._constraints(factory, fitter=core_fitter):
+        mapper_factory = population_mapper if parallel else None
+        with self._constraints(factory, fitter=core_fitter, mapper_factory=mapper_factory):
             # The factory is current only while the problem is being built, so
             # `_keep_constraints_on_extend` covers a later continuation.
             # Samples the raw per-dataset `fit_functions`, not the constraint-aware
             # `fit` override (that one serves fit/prepare only): sampling gets its
             # constraints from the patched `FitDriver` instead.
             sampler = Sampler.from_fitter(core_fitter, prepared.x, prepared.y, prepared.weights)
-            self._keep_constraints_on_extend(sampler, factory)
+            self._keep_constraints_on_extend(sampler, factory, mapper_factory)
             # Retained so the chain can be continued afterwards via ``self.sampler.extend()``.
             self._sampler = sampler
             results = sampler.sample(

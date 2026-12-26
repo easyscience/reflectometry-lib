@@ -2,28 +2,32 @@
 
 ## Performance
 
-- Changed: a refnx evaluation picks its number of threads from the size
-  of the calculation. It used to start one per core on every call, which
+- Changed: a refnx evaluation picks the number of threads from the size
+  of the calculation. Before: one thread per core on every call, which
   cost more than the calculation itself for ordinary datasets. It also
-  no longer builds a refnx object model each time. Results are
-  unchanged. The refnx example fits of EasyReflectometryApp ran 2 to 7.5
-  times faster on a 20-core Windows machine; other platforms have not
-  been measured.
+  no longer builds a refnx object model each time. The refnx example
+  fits of EasyReflectometryApp ran 2 to 7.5 times faster on a 20-core
+  Windows machine.
 - Changed: a model with no layers raises `ValueError` from the refnx
   calculator; it raised `TypeError` before.
 - Changed: refnx 0.1.60 or newer is required.
 - Changed: a refl1d evaluation, magnetic or not, spreads its
   reflectivity and resolution kernels over several threads when the
-  calculation is large enough to gain from it. Results are unchanged.
-  This needs refl1d's default numba backend; with another backend refl1d
-  runs on one thread as before.
+  calculation is large enough to gain from it.
+- New: `MultiFitter.mcmc_sample` calculates the reflectivity of all
+  chains of a DREAM generation together, on several threads. Datasets
+  too small to gain from it, and refl1d with a backend other than numba,
+  are sampled as before. `parallel=False` switches it off.
+- Changed: a simultaneous fit of several datasets, with any minimizer,
+  and `posterior_predictive_reflectivity` calculate their curves
+  together in the same way when that is faster.
 
 ## Data
 
 - New: `Project.load_new_experiment` and
   `Project.load_all_experiments_from_file` take an optional
-  `model_index`, the model to bind the loaded data to. Without it
-  nothing changes: a single dataset goes to the model at its own index
+  `model_index`, the model used to bind the loaded data to. Without it
+  nothing changes: a single dataset is tied to the model at that index
   (the first model when there is none), the datasets of a multi-dataset
   file to the current model.
 
