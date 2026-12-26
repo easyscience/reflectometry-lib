@@ -5,9 +5,9 @@
 - Changed: a refnx evaluation picks the number of threads from the size
   of the calculation. Before: one thread per core on every call, which
   cost more than the calculation itself for ordinary datasets. It also
-  no longer builds a refnx object model each time.
-  The refnx example fits of EasyReflectometryApp ran 2 to 7.5
-  times faster on a 20-core Windows machine.
+  no longer builds a refnx object model each time. The refnx example
+  fits of EasyReflectometryApp ran 2 to 7.5 times faster on a 20-core
+  Windows machine.
 - Changed: a model with no layers raises `ValueError` from the refnx
   calculator; it raised `TypeError` before.
 - Changed: refnx 0.1.60 or newer is required.
@@ -15,10 +15,9 @@
   reflectivity and resolution kernels over several threads when the
   calculation is large enough to gain from it.
 - New: `MultiFitter.mcmc_sample` calculates the reflectivity of all
-  chains of a DREAM generation together, on several threads.
-  Datasets too small to gain from it, and
-  refl1d with a backend other than numba, are sampled as before.
-  `parallel=False` switches it off.
+  chains of a DREAM generation together, on several threads. Datasets
+  too small to gain from it, and refl1d with a backend other than numba,
+  are sampled as before. `parallel=False` switches it off.
 - Changed: a simultaneous fit of several datasets, with any minimizer,
   and `posterior_predictive_reflectivity` calculate their curves
   together in the same way when that is faster.
