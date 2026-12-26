@@ -16,6 +16,8 @@ from easyreflectometry.model import PercentageFwhm
 from easyreflectometry.model import ResolutionFunction
 from easyreflectometry.model.resolution_functions import SIGMA_TO_FWHM
 
+from ..batch import Job
+from ..batch import run_on_threads
 from ..stateless_wrapper_base import StatelessWrapperBase
 from ..stateless_wrapper_base import repeats_of
 from ..stateless_wrapper_base import value_of
@@ -29,6 +31,11 @@ if TYPE_CHECKING:
 #: thread count is sqrt(W * a / b); this is b / a. Measured at about 2,500 to 3,250 on
 #: 20 logical cores under Windows and rounded up, which errs towards fewer threads.
 THREAD_COST_IN_SLAB_POINTS = 4_000
+#: Kernel q points that refnx evaluates per data point to smear with a pointwise resolution.
+QUADRATURE_POINTS = 17
+#: What calculating in a batch costs per calculation, in the same unit: everything around
+#: the kernel runs twice. DREAM runs of a 4-slab model break even at about 70 points.
+SECOND_PASS_IN_SLAB_POINTS = 4_000
 
 
 class RefnxWrapper(StatelessWrapperBase):
@@ -46,16 +53,33 @@ class RefnxWrapper(StatelessWrapperBase):
     ) -> np.ndarray:
         """Reflectivity of the model at *q_array*; see :meth:`StatelessWrapperBase.calculate`."""
         model = self._get_model(model_id)
-        slabs = _slab_array(model)
         resolution_function = self._resolution_for(model.unique_name, resolution_function)
+        inputs = (_slab_array(model), model.scale.value, model.background.value)
+        return self._evaluate(Job(q_array, _x_err(resolution_function, q_array), inputs))
+
+    def _run(self, job: Job, max_threads: int | None = None) -> np.ndarray:
+        slabs, scale, background = job.inputs
         return reflect_model.reflectivity(
-            q_array,
+            job.q,
             slabs,
-            scale=model.scale.value,
-            bkg=model.background.value,
-            dq=_x_err(resolution_function, q_array),
-            fkernel=_sized_kernel(reflect_model.kernel, slabs.shape[0]),
+            scale=scale,
+            bkg=background,
+            dq=job.dq,
+            fkernel=_sized_kernel(reflect_model.kernel, slabs.shape[0], max_threads),
         )
+
+    def _run_batch(self, jobs: list[Job]) -> list:
+        threads, kernel_threads = _shared_threads([_slab_points(job) for job in jobs])
+        return run_on_threads(lambda job: self._run(job, kernel_threads), jobs, threads)
+
+    def _worth_batching(self, jobs: list[Job]) -> bool:
+        if len(jobs) < 2:
+            return False
+        work = [_slab_points(job) for job in jobs]
+        threads, kernel_threads = _shared_threads(work)
+        alone = sum(each / _threads_for(each) for each in work)
+        together = sum(each / min(_threads_for(each), kernel_threads) for each in work) / threads
+        return alone - together > SECOND_PASS_IN_SLAB_POINTS * len(jobs)
 
     def sld_profile(self, model_id: str | None = None) -> tuple[np.ndarray, np.ndarray]:
         """z and sld(z) of the model."""
@@ -79,11 +103,27 @@ def _threads_for(slab_points: int) -> int:
     return max(1, min(os.cpu_count() or 1, math.isqrt(slab_points // THREAD_COST_IN_SLAB_POINTS)))
 
 
-def _sized_kernel(base_kernel: Callable, slab_count: int) -> Callable:
+def _shared_threads(work: list[int]) -> tuple[int, int]:
+    """How many jobs of *work* slab-points run at a time, and the most kernel threads each may use.
+
+    The jobs share the cores, instead of each taking what it would take alone.
+    """
+    threads = min(len(work), _threads_for(sum(work)))
+    return threads, max(1, (os.cpu_count() or 1) // threads)
+
+
+def _slab_points(job: Job) -> int:
+    """The kernel work of *job*, about."""
+    # A constant dq/q is smeared on one shared grid, about as fine as the data.
+    return np.size(job.q) * (QUADRATURE_POINTS if np.ndim(job.dq) else 1) * job.inputs[0].shape[0]
+
+
+def _sized_kernel(base_kernel: Callable, slab_count: int, max_threads: int | None = None) -> Callable:
     """*base_kernel*, run on a thread count that follows the array refnx hands it."""
 
     def kernel(q, slabs, *args, **kwargs):
-        kwargs['threads'] = _threads_for(np.size(q) * slab_count)
+        threads = _threads_for(np.size(q) * slab_count)
+        kwargs['threads'] = threads if max_threads is None else min(threads, max_threads)
         return base_kernel(q, slabs, *args, **kwargs)
 
     return kernel

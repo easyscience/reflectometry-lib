@@ -14,6 +14,8 @@ import numpy as np
 from easyreflectometry.model import PercentageFwhm
 from easyreflectometry.model import ResolutionFunction
 
+from .batch import Job
+from .batch import batched_curve
 from .polarization import PolarizationChannel
 
 if TYPE_CHECKING:
@@ -248,6 +250,23 @@ class StatelessWrapperBase:
             Resolution to smear with (a dataset's own); by default the one
             registered for the model.
         """
+
+    def _evaluate(self, job: Job) -> np.ndarray:
+        """The curve of an unpolarized *job*: from the active batch if it has it, else calculated here."""
+        curve = batched_curve(self, job)
+        return self._run(job) if curve is None else curve
+
+    def _run(self, job: Job) -> np.ndarray | list[np.ndarray]:
+        """Calculate *job*, reading nothing but the job."""
+        raise NotImplementedError(f'{self.__class__.__name__} does not calculate from jobs.')
+
+    def _run_batch(self, jobs: list[Job]) -> list:
+        """The result of every job, calculated together; None for one that failed."""
+        raise NotImplementedError(f'{self.__class__.__name__} does not calculate from jobs.')
+
+    def _worth_batching(self, jobs: list[Job]) -> bool:
+        """Whether :meth:`_run_batch` is expected to beat running *jobs* one after another."""
+        return len(jobs) > 1
 
     @abstractmethod
     def sld_profile(self, model_id: str | None = None) -> tuple[np.ndarray, np.ndarray]:

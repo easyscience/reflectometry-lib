@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -12,12 +13,17 @@ from refl1d.sample.layers import Repeat
 
 from easyreflectometry.model import ResolutionFunction
 
+from ..batch import Job
+from ..batch import batched_curve
 from ..polarization import POLARIZATION_CHANNEL_TO_INDEX
 from ..stateless_wrapper_base import StatelessWrapperBase
 from ..stateless_wrapper_base import repeats_of
 from ..stateless_wrapper_base import value_of
 from .threaded_kernels import ThreadedExperiment
 from .threaded_kernels import ThreadedQProbe
+from .threaded_kernels import kernel_work_ns
+from .threaded_kernels import reflectivities as reflectivities_of
+from .threaded_kernels import worth_batching
 
 if TYPE_CHECKING:
     from easyreflectometry.model import Model
@@ -28,6 +34,10 @@ if TYPE_CHECKING:
 # it is smeared onto the data points.
 RESOLUTION_PADDING = 3.5
 OVERSAMPLING_FACTOR = 21
+
+# Most data points (over all spin channels) whose kernel arrays a batch keeps in
+# memory at once; about 100 bytes for each of their OVERSAMPLING_FACTOR kernel points.
+MAX_BATCH_POINTS = 25_000
 
 # refl1d convention: with the default guide field (Aguide = 270 deg) a moment at
 # thetaM = 270 deg is aligned with the field, i.e. produces no spin-flip.
@@ -70,9 +80,29 @@ class Refl1dWrapper(StatelessWrapperBase):
         inputs = _kernel_inputs(model, magnetism=False)
         # smearing() returns sigma, which is exactly what refl1d's probe.dQ expects.
         dq_array = self._resolution_for(model.unique_name, resolution_function).smearing(q_array)
-        probe = _probe(q_array, dq_array, inputs, oversampled_regions=_oversampled_regions(q_array, dq_array))
-        _, reflectivity = ThreadedExperiment(probe=probe, sample=_build_sample(inputs)).reflectivity()
-        return reflectivity
+        return self._evaluate(Job(q_array, dq_array, inputs))
+
+    def _run(self, job: Job) -> np.ndarray | list[np.ndarray]:
+        return _curves(job, _experiment(job).reflectivity())
+
+    def _run_batch(self, jobs: list[Job]) -> list:
+        # Built here, on one thread: only refl1d's compiled kernels gain from several.
+        results = [None] * len(jobs)
+        group, points = {}, 0
+        for index, job in enumerate(jobs):
+            size = len(job.q) * (4 if job.polarized else 1)
+            if group and points + size > MAX_BATCH_POINTS:
+                _calculate_group(jobs, group, results)
+                group, points = {}, 0
+            experiment = _none_if_failed(_experiment, job)
+            if experiment is not None:
+                group[index] = experiment
+                points += size
+        _calculate_group(jobs, group, results)
+        return results
+
+    def _worth_batching(self, jobs: list[Job]) -> bool:
+        return worth_batching([_work_ns(job) for job in jobs])
 
     def calculate_polarized(
         self, q_array: np.ndarray, model_id: str | None, resolution_function: ResolutionFunction | None = None
@@ -99,6 +129,10 @@ class Refl1dWrapper(StatelessWrapperBase):
         q_array = np.asarray(q_array, dtype=np.float64)
         dq_array = np.asarray(self._resolution_for(model.unique_name, resolution_function).smearing(q_array), np.float64)
         inputs = _kernel_inputs(model, magnetism=True)
+        job = Job(q_array, dq_array, inputs, polarized=True)
+        batched = batched_curve(self, job)
+        if batched is not None:
+            return batched
         grid = (q_array.shape, q_array.tobytes(), dq_array.shape, dq_array.tobytes())
         entry = self._models[model.unique_name]
         if entry.cache_state != inputs:
@@ -106,13 +140,7 @@ class Refl1dWrapper(StatelessWrapperBase):
         elif grid in entry.cache:
             return entry.cache[grid]
 
-        probe = _polarized_probe(q_array, dq_array, inputs)
-        reflectivities = [r for _, r in ThreadedExperiment(probe=probe, sample=_build_sample(inputs)).reflectivity()]
-        if len(reflectivities) != 4:
-            raise RuntimeError(f'refl1d returned {len(reflectivities)} polarized cross-sections; expected 4.')
-        for channel, index in POLARIZATION_CHANNEL_TO_INDEX.items():
-            if len(reflectivities[index]) != len(q_array) or not np.all(np.isfinite(reflectivities[index])):
-                raise RuntimeError(f'refl1d returned a malformed {channel.value} cross-section.')
+        reflectivities = self._run(job)
         entry.cache[grid] = reflectivities
         return reflectivities
 
@@ -252,6 +280,48 @@ def _layer_inputs(layer: Layer, magnetism: bool) -> tuple:
         value_of(material, 'isld'),
         magnetic,
     )
+
+
+def _experiment(job: Job) -> ThreadedExperiment:
+    if job.polarized:
+        probe = _polarized_probe(job.q, job.dq, job.inputs)
+    else:
+        probe = _probe(job.q, job.dq, job.inputs, oversampled_regions=_oversampled_regions(job.q, job.dq))
+    return ThreadedExperiment(probe=probe, sample=_build_sample(job.inputs))
+
+
+def _work_ns(job: Job) -> float:
+    [region] = _oversampled_regions(job.q, job.dq)
+    slabs = sum(max(1, round(abs(repeats))) * len(layers) for repeats, layers in job.inputs[0])
+    return kernel_work_ns(job.dq, region.Q_end - region.Q_start, region.n, slabs, job.polarized)
+
+
+def _calculate_group(jobs: list[Job], group: dict[int, ThreadedExperiment], results: list) -> None:
+    """Fill in the *results* of the jobs whose experiments are in *group*, keyed by index."""
+    reflectivities = _none_if_failed(reflectivities_of, list(group.values()))
+    for index, reflectivity in zip(group, reflectivities or []):
+        results[index] = _none_if_failed(_curves, jobs[index], reflectivity)
+
+
+def _none_if_failed(function: Callable, *args):
+    """``function(*args)``, or None if it raised: that job is calculated alone later and raises again."""
+    try:
+        return function(*args)
+    except Exception:
+        return None
+
+
+def _curves(job: Job, reflectivity) -> np.ndarray | list[np.ndarray]:
+    """The curve, or the four checked cross-sections, in what refl1d returned for *job*."""
+    if not job.polarized:
+        return reflectivity[1]
+    curves = [r for _, r in reflectivity]
+    if len(curves) != 4:
+        raise RuntimeError(f'refl1d returned {len(curves)} polarized cross-sections; expected 4.')
+    for channel, index in POLARIZATION_CHANNEL_TO_INDEX.items():
+        if len(curves[index]) != len(job.q) or not np.all(np.isfinite(curves[index])):
+            raise RuntimeError(f'refl1d returned a malformed {channel.value} cross-section.')
+    return curves
 
 
 def _build_sample(inputs: tuple) -> names.Stack:

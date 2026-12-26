@@ -23,6 +23,9 @@ module-level ``FitDriver`` binding.
 Only problems whose model exposes a ``.pars`` mapping are touched; any
 other problem passes through the shim untouched.
 
+The same shim hands the driver a population mapper (see
+:mod:`easyreflectometry._bumps_mapper`), for which the core has no argument either.
+
 Nothing here is passed to the core as a keyword: ``Bumps.fit`` accepts
 arbitrary ``**kwargs`` and would swallow an unrecognised one without
 complaint, which is exactly the silent-unconstrained-fit failure this
@@ -49,6 +52,10 @@ NON_BUMPS_ERROR = (
 
 _active: contextvars.ContextVar[Optional[Callable]] = contextvars.ContextVar(
     'easyreflectometry_constraints_factory', default=None
+)
+
+_mapper_factory: contextvars.ContextVar[Optional[Callable]] = contextvars.ContextVar(
+    'easyreflectometry_mapper_factory', default=None
 )
 
 
@@ -80,6 +87,9 @@ def _patch(module) -> None:
         # fallback covers a caller using BUMPS' (fitclass, problem) order.
         problem = kwargs.get('problem', args[1] if len(args) > 1 else None)
         _attach_constraints(problem)
+        mapper_factory = _mapper_factory.get()
+        if mapper_factory is not None and kwargs.get('mapper') is None:
+            kwargs['mapper'] = mapper_factory(problem)
         return original(*args, **kwargs)
 
     FitDriver.__name__ = getattr(original, '__name__', 'FitDriver')
@@ -108,23 +118,30 @@ def is_applied() -> bool:
 
 
 @contextlib.contextmanager
-def applied(factory: Optional[Callable]) -> Iterator[None]:
-    """Attach `factory`'s constraints to problems built inside the block.
+def applied(factory: Optional[Callable], mapper_factory: Optional[Callable] = None) -> Iterator[None]:
+    """Attach `factory`'s constraints, and a mapper, to problems built inside the block.
 
-    A no-op when `factory` is ``None``.
+    A no-op when both are ``None``.
 
     Parameters
     ----------
     factory : Optional[Callable]
         Receives the ``{prefixed name: BumpsParameter}`` mapping of a freshly
         built problem and returns the constraints to attach.
+    mapper_factory : Optional[Callable]
+        Receives the problem and returns the mapper its driver evaluates
+        populations with. ``None`` leaves the driver its own.
     """
-    if factory is None:
+    if factory is None and mapper_factory is None:
         yield
         return
     install()
-    token = _active.set(factory)
+    # Only what is given is set, so that a block nested in another one keeps the outer value.
+    tokens = [
+        (variable, variable.set(value)) for variable, value in ((_active, factory), (_mapper_factory, mapper_factory)) if value
+    ]
     try:
         yield
     finally:
-        _active.reset(token)
+        for variable, token in tokens:
+            variable.reset(token)

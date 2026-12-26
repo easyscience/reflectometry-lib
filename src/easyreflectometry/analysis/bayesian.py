@@ -7,11 +7,14 @@ from __future__ import annotations
 import hashlib
 import json
 import warnings
+from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
 from easyscience.fitting.engine_base import PARAMETER_PREFIX
+
+from easyreflectometry.calculators.batch import evaluate_together
 
 if TYPE_CHECKING:
     from easyreflectometry.model import ResolutionFunction
@@ -1243,13 +1246,13 @@ def posterior_predictive_reflectivity(
     else:
         fit_func = model.interface.fit_func_for(resolution_function=resolution_function)
 
+    def reflectivity_of(row: int) -> np.ndarray:
+        _apply_draw(model, draws, param_names, row)
+        return np.asarray(fit_func(q_values, model.unique_name))
+
     saved_state = _save_parameter_state(model)
     try:
-        reflectivity_samples = []
-        for i in sample_indices:
-            _apply_draw(model, draws, param_names, i)
-            r_calc = fit_func(q_values, model.unique_name)
-            reflectivity_samples.append(np.asarray(r_calc))
+        reflectivity_samples = evaluate_together([partial(reflectivity_of, i) for i in sample_indices])
     finally:
         _restore_parameter_state(model, saved_state)
 
