@@ -26,7 +26,9 @@ from easyscience.variable import Parameter
 
 from easyreflectometry._bumps_constraints import NON_BUMPS_ERROR
 from easyreflectometry._bumps_constraints import applied as _constraints_applied
+from easyreflectometry._bumps_constraints import install as _install_bumps_shim
 from easyreflectometry._bumps_constraints import is_applied as _constraints_active
+from easyreflectometry._bumps_newton import applied as _scaled_newton_applied
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.data import PolarizedDataSet
 from easyreflectometry.fit_settings import FitSettings
@@ -54,6 +56,9 @@ class _ConstrainedEasyScienceMultiFitter(EasyScienceMultiFitter):
     argument and would swallow it through ``**kwargs``. Without one, a call
     running inside an active :meth:`MultiFitter._constraints` block passes
     through untouched, leaving the outer factory in force.
+
+    Every call also runs ``Bumps_newton`` with parameters scaled by their
+    ranges (:mod:`easyreflectometry._bumps_newton`).
     """
 
     #: Weak reference to the owning :class:`MultiFitter` (weak to avoid a
@@ -62,7 +67,14 @@ class _ConstrainedEasyScienceMultiFitter(EasyScienceMultiFitter):
 
     @property
     def fit(self) -> Callable:
-        original = EasyScienceMultiFitter.fit.fget(self)
+        core_fit = EasyScienceMultiFitter.fit.fget(self)
+
+        @functools.wraps(core_fit)
+        def original(*args, **kwargs):
+            _install_bumps_shim()
+            with _scaled_newton_applied():
+                return core_fit(*args, **kwargs)
+
         owner = self._constraints_owner() if self._constraints_owner is not None else None
         if owner is None:
             return original
@@ -929,7 +941,7 @@ class MultiFitter:
             curve_funcs=curve_funcs,
             fit_funcs=fit_funcs,
             core_fitter=core_fitter,
-            fit_kwargs=settings.engine_kwargs() if settings is not None else {},
+            fit_kwargs=settings.engine_kwargs(n_free=self._free_count(core_fitter)) if settings is not None else {},
             added_roots=roots,
         )
 
@@ -981,6 +993,11 @@ class MultiFitter:
             raise FitPreconditionError(
                 f'{enum.name} requires finite bounds on all free parameters; {names} have none.', unbounded
             )
+
+    @staticmethod
+    def _free_count(core_fitter) -> int:
+        """Number of distinct free parameters the core fitter varies."""
+        return len({id(parameter) for parameter in core_fitter.fit_object.get_free_parameters()})
 
     @staticmethod
     def _check_resolution_in_use(inputs: list[_FitInput], models: list) -> None:

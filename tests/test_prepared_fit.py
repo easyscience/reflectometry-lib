@@ -225,6 +225,22 @@ class TestBoundStarts:
             project.prepare_fit([dataset])
 
 
+def test_prepared_cobyla_run_carries_the_budget():
+    project = Project()
+    project.default_model()
+    model = project.models[0]
+    model.scale.fixed = model.background.fixed = False
+    dataset = _data()
+    dataset.model = model
+    project.minimizer = Minimizers.LMFit_cobyla
+    project.fit_settings.set_option('rhobeg', 0.1)
+
+    prepared = project.prepare_fit([dataset])
+
+    n_free = len(model.get_free_parameters())
+    assert prepared.fit_kwargs['minimizer_kwargs']['options'] == {'maxiter': 2000 * (n_free + 1), 'rhobeg': 0.1}
+
+
 class TestArrayOwnership:
     @pytest.mark.parametrize('objective', ['hybrid', 'legacy_mask'])
     def test_editing_the_dataset_does_not_reach_a_prepared_run(self, objective):

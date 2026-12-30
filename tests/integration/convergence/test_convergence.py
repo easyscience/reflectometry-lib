@@ -3,7 +3,8 @@
 """Does LMFit reach the attainable answer, and stay there?
 
 The real-data fixtures are representative, not the case the original
-complaint was made on; passing them does not close that complaint.
+complaint was made on. That case's data is not available, so by decision of
+2026-12-30 (issue 425) the complaint is closed on these fixtures.
 Reference costs, how they were produced and what was found about LMFit
 leaving a good answer are in ``reference.md``.
 """
@@ -22,6 +23,8 @@ from easyreflectometry.data.measurement import load
 from easyreflectometry.data.measurement import load_as_dataset
 from easyreflectometry.fitting import LEASTSQ_BOUND_OFFSET
 from easyreflectometry.fitting import MultiFitter
+from easyreflectometry.inequality_constraints import InequalitySpec
+from easyreflectometry.inequality_constraints import build_constraints_factory
 from easyreflectometry.model import Model
 from easyreflectometry.model import PercentageFwhm
 from easyreflectometry.sample import Layer
@@ -45,6 +48,14 @@ OPTIMUM = {
 E361_BOUND_STARTS = [
     [-0.0464, 0.0015, -0.0034, 0.0417, 0.0129, 0.0014],
     [-0.0003, -0.0252, -0.0488, -0.0308, 0.0192, -0.0299],
+]
+#: Offsets of the same kind, from which upstream's BUMPS newton ends at 1.5 to
+#: 4 times the reference.
+NEWTON_STARTS = [
+    ('e361', [0.0012, 0.045, -0.0356, 0.0449, -0.0188, -0.0077]),
+    ('e361', [0.0328, -0.0091, 0.005, -0.0472, 0.0, 0.0038]),
+    ('example', [0.0012, 0.045, -0.0356, 0.0449, -0.0188, -0.0077, 0.0328]),
+    ('example', [-0.0091, 0.005, -0.0472, 0.0254, 0.0038, -0.017, 0.0288]),
 ]
 
 
@@ -245,7 +256,9 @@ class TestRealData:
         resolution = 'pointwise' if getattr(dataset, 'resolution_function', None) is not None else 'model'
         assert metrics['classical_chi2'] <= 1.10 * REFERENCE[(case, resolution)]
 
-    @pytest.mark.parametrize('minimizer', [*LEAST_SQUARES, Minimizers.Bumps_lm, Minimizers.DFO_leastsq])
+    @pytest.mark.parametrize(
+        'minimizer', [*LEAST_SQUARES, Minimizers.Bumps_lm, Minimizers.Bumps_newton, Minimizers.DFO_leastsq]
+    )
     @pytest.mark.parametrize('case', ['example', 'e361'])
     def test_a_fit_started_at_the_optimum_stays_there(self, case, minimizer):
         # The complaint, literally: started at the answer, does the fit leave it?
@@ -282,3 +295,52 @@ class TestRealData:
         fitter.switch_minimizer(Minimizers.LMFit_scipy_least_squares)
         fitter.fit(load(PATHS[case]))
         assert classical_cost(model, load_as_dataset(PATHS[case])) <= 1.10 * REFERENCE[(case, 'model')]
+
+    @pytest.mark.parametrize(('case', 'offsets'), NEWTON_STARTS)
+    def test_bumps_newton_reaches_the_reference(self, case, offsets):
+        model = film_model(case)
+        for parameter, value, offset in zip(model.get_free_parameters(), OPTIMUM[case], offsets):
+            parameter.value = float(np.clip(value + offset * (parameter.max - parameter.min), parameter.min, parameter.max))
+        fitter = MultiFitter(model)
+        fitter.switch_minimizer(Minimizers.Bumps_newton)
+        fitter.fit(load(PATHS[case]))
+        assert classical_cost(model, load_as_dataset(PATHS[case])) <= 1.10 * REFERENCE[(case, 'model')]
+
+    @pytest.mark.parametrize('bound', ['min', 'max'])
+    @pytest.mark.parametrize('case', ['example', 'e361'])
+    def test_bumps_newton_leaves_a_bound(self, case, bound):
+        model = film_model(case)
+        parameters = model.get_free_parameters()
+        fitter = MultiFitter(model)
+        fitter.switch_minimizer(Minimizers.Bumps_newton)
+        data, dataset = load(PATHS[case]), load_as_dataset(PATHS[case])
+        for on_bound in parameters:
+            for parameter, value in zip(parameters, OPTIMUM[case]):
+                parameter.value = value
+            on_bound.value = getattr(on_bound, bound)
+            fitter.fit(data)
+            assert classical_cost(model, dataset) <= 1.10 * REFERENCE[(case, 'model')], on_bound.unique_name
+
+    @pytest.mark.parametrize(('limit', 'reached'), [(400, False), (222, True)])
+    def test_bumps_newton_keeps_an_inequality_constraint(self, limit, reached):
+        # The layer thicknesses add up to 224.9 at the optimum. With the limit
+        # below that, newton keeps to it but stops short of the best point on
+        # it (reference.md), so only the constraint is asserted.
+        model = film_model('e361')
+        for parameter, value in zip(model.get_free_parameters(), OPTIMUM['e361']):
+            parameter.value = value
+        thicknesses = {'oxide': model.sample[1].layers[0].thickness, 'film': model.sample[2].layers[0].thickness}
+        thicknesses['film'].value = 205
+        spec = InequalitySpec('oxide + film', '<', str(limit), {name: name for name in thicknesses}, {})
+        fitter = MultiFitter(model)
+        fitter.switch_minimizer(Minimizers.Bumps_newton)
+        start = classical_cost(model, load_as_dataset(PATHS['e361']))
+
+        fitter.fit(load(PATHS['e361']), constraints_factory=build_constraints_factory([spec], thicknesses.__getitem__))
+
+        cost = classical_cost(model, load_as_dataset(PATHS['e361']))
+        if reached:
+            assert sum(thickness.value for thickness in thicknesses.values()) <= limit
+            assert cost < start
+        else:
+            assert cost <= 1.10 * REFERENCE[('e361', 'model')]
