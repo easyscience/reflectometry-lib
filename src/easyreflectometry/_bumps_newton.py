@@ -21,6 +21,13 @@ import numpy as np
 from bumps.fitters import BFGSFit
 from bumps.quasinewton import quasinewton
 
+#: Relative noise of the cost, as upstream passes it to ``quasinewton``.
+_ETA = 1e-8
+
+#: A parameter without a range is scaled so that a step of one scale changes
+#: the cost by at least this fraction.
+_COST_CHANGE = 0.01
+
 _active: contextvars.ContextVar[bool] = contextvars.ContextVar('easyreflectometry_scaled_newton', default=False)
 
 
@@ -37,12 +44,41 @@ def _reflect(x: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
     return np.clip(result, low, high)  # against rounding only
 
 
+def _scales(cost, start: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+    """The scale of each parameter: its range, or a step that matters to the cost.
+
+    Without a finite range the scale is the size of the start value, or 1
+    for a start of 0. A start far smaller than the optimum would make every
+    step negligible, so the scale then grows, up to 1, until a step of that
+    size changes the cost.
+    """
+    span = high - low
+    ranged = np.isfinite(span) & (span > 0)
+    scale = np.where(ranged, span, np.where(start != 0, np.abs(start), 1.0))
+    small = np.flatnonzero(~ranged & (scale < 1))
+    if small.size == 0:
+        return scale
+    at_start = float(cost(start))
+    for i in small:
+        inward = -1.0 if np.isfinite(high[i]) else 1.0
+        while scale[i] < 1:
+            point = start.copy()
+            point[i] += inward * scale[i]
+            change = abs(float(cost(_reflect(point, low, high))) - at_start)
+            if not change < _COST_CHANGE * max(abs(at_start), 1.0):  # also stops on a cost that is not finite
+                break
+            scale[i] = min(10 * scale[i], 1.0)
+    return scale
+
+
 class ScaledBFGSFit(BFGSFit):
     """``BFGSFit`` with each parameter scaled by its range and mirrored at its bounds.
 
     Mirroring keeps a slope on both sides of a bound, so a parameter that
     starts on one, or passes one during the search, can still move. Clipping
-    would leave it a zero gradient there.
+    would leave it a zero gradient there. Gradient steps are taken on the
+    side that does not cross a bound: across one, the mirrored cost can equal
+    the cost at the point itself and hide the slope.
 
     ``result['H']`` and ``result['L']`` stay in the scaled variables.
     """
@@ -53,27 +89,39 @@ class ScaledBFGSFit(BFGSFit):
         problem = self.problem
         start = np.asarray(problem.getp(), dtype=float)
         low, high = (np.asarray(bound, dtype=float) for bound in problem.bounds())
-        span = high - low
-        scale = np.where(np.isfinite(span) & (span > 0), span, np.where(start != 0, np.abs(start), 1.0))
+        scale = _scales(problem.nllf, start, low, high)
 
         def to_parameters(u):
             return _reflect(start + u * scale, low, high)
+
+        def cost(u):
+            return problem.nllf(to_parameters(u))
+
+        def gradient(u):
+            here, value = to_parameters(u), cost(u)
+            steps = np.sqrt(_ETA) * np.maximum(np.abs(u), 1.0) * np.where(u >= 0, 1.0, -1.0)
+            moved = np.abs(to_parameters(u + steps) - here)
+            steps = np.where(moved < (1 - 1e-6) * np.abs(steps) * scale, -steps, steps)
+            return np.array([(cost(u + step) - value) / step.sum() for step in np.diag(steps)])
 
         def update(step, x, fx):  # quasinewton passes these by name
             point = to_parameters(x)
             monitors(step=step, point=point, value=fx, population_points=[point], population_values=[fx])
             return not monitors.stopping()
 
-        # The same call as upstream's, apart from the variables.
+        # The same call as upstream's, apart from the variables and the gradient.
+        # Given a gradient, quasinewton uses eta only as the tolerance that is
+        # sqrt(eta) for its own finite differences.
         result = quasinewton(
-            fn=lambda u: problem.nllf(to_parameters(u)),
+            fn=cost,
             x0=np.zeros_like(start),
+            grad=gradient,
             monitor=update,
             itnlimit=options['steps'],
             gradtol=options['ftol'],
             steptol=1e-12,
             macheps=1e-8,
-            eta=1e-8,
+            eta=np.sqrt(_ETA),
         )
         result['x'] = to_parameters(result['x'])
         self.result = result

@@ -456,11 +456,18 @@ class PreparedFit:
         return [arrays['weights'] for arrays in self.fitted]
 
     def call_kwargs(self, **kwargs) -> dict:
-        """The engine keyword arguments of this run merged with per-call ones (which win)."""
+        """The engine keyword arguments of this run merged with per-call ones (which win).
+
+        ``minimizer_kwargs`` and scipy's ``options`` inside it are merged key by
+        key, so overriding one option keeps the others and the budget.
+        """
         merged = copy.deepcopy(self.fit_kwargs)
         explicit = kwargs.pop('minimizer_kwargs', None)
         if explicit:
-            merged['minimizer_kwargs'] = {**merged.get('minimizer_kwargs', {}), **explicit}
+            prepared = merged.get('minimizer_kwargs', {})
+            merged['minimizer_kwargs'] = {**prepared, **explicit}
+            if prepared.get('options') and isinstance(explicit.get('options'), dict):
+                merged['minimizer_kwargs']['options'] = {**prepared['options'], **explicit['options']}
         merged.update(kwargs)
         return merged
 

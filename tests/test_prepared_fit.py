@@ -238,7 +238,17 @@ def test_prepared_cobyla_run_carries_the_budget():
     prepared = project.prepare_fit([dataset])
 
     n_free = len(model.get_free_parameters())
-    assert prepared.fit_kwargs['minimizer_kwargs']['options'] == {'maxiter': 2000 * (n_free + 1), 'rhobeg': 0.1}
+    budget = 2000 * (n_free + 1)
+    assert prepared.fit_kwargs['minimizer_kwargs']['options'] == {'maxiter': budget, 'rhobeg': 0.1}
+
+    # A per-call scipy option replaces only itself, for that call.
+    for given, expected in (
+        ({'catol': 1e-5}, {'maxiter': budget, 'rhobeg': 0.1, 'catol': 1e-5}),
+        ({'rhobeg': 0.5}, {'maxiter': budget, 'rhobeg': 0.5}),
+        ({'maxiter': 7}, {'maxiter': 7, 'rhobeg': 0.1}),
+    ):
+        assert prepared.call_kwargs(minimizer_kwargs={'options': given})['minimizer_kwargs']['options'] == expected
+    assert prepared.fit_kwargs['minimizer_kwargs']['options'] == {'maxiter': budget, 'rhobeg': 0.1}
 
 
 class TestArrayOwnership:

@@ -116,6 +116,47 @@ def test_scaled_fitter_converges_on_badly_scaled_parameters(a_bounds, b_bounds, 
         assert low <= value <= high
 
 
+@pytest.mark.parametrize(
+    ('bounds', 'start'),
+    [
+        # A forward gradient step is 1e-4 of the range; from half of that
+        # inside the upper bound its mirror image is the start itself.
+        pytest.param((0.5, 1.5), 1.49993, id='over half a step inside'),
+        pytest.param((0.5, 1.5), 1.49995, id='half a step inside'),
+        pytest.param((0.5, 1.5), 1.49997, id='under half a step inside'),
+        pytest.param((0, INF), 0.0, id='zero'),
+        pytest.param((0, INF), 1e-10, id='tiny, lower only'),
+        pytest.param((0, INF), 1e-6, id='small, lower only'),
+        pytest.param((-INF, 2), 1e-10, id='tiny, upper only'),
+        pytest.param((-INF, INF), 1e-10, id='tiny, no bounds'),
+    ],
+)
+def test_fit_leaves_a_start_with_a_hidden_slope(bounds, start):
+    project = Project()
+    project.default_model()
+    model = project.models[0]
+    model.scale.value = 1.0
+    q = np.linspace(0.01, 0.2, 50)
+    y = model.interface.fit_func(q, model.unique_name)
+    model.scale.fixed = False
+    model.scale.max = bounds[1]
+    model.scale.min = bounds[0]
+    model.scale.value = start
+    project.minimizer = Minimizers.Bumps_newton
+
+    result = project.fitter.fit_single_data_set_1d(DataSet1D(name='d', x=q, y=y, ye=(0.1 * y) ** 2))
+
+    assert model.scale.value == pytest.approx(1.0, abs=1e-3)
+    assert result.chi2 < 1e-2
+
+
+def test_reflect_mirrors_at_the_finite_bounds():
+    x = np.array([0.25, -0.25, 1.25, 2.25, -1.0, 3.0, -7.0])
+    low = np.array([0, 0, 0, 0, 0, -INF, -INF])
+    high = np.array([1, 1, 1, 1, INF, 2, INF])
+    np.testing.assert_allclose(_bumps_newton._reflect(x, low, high), [0.25, 0.25, 0.75, 0.25, 1.0, 1.0, -7.0])
+
+
 def test_restarts_run_the_scaled_fitter_each_time(solves):
     project = _project()
     project.fit_settings.set_option('starts', 2)
