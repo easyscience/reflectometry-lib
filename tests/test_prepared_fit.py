@@ -225,6 +225,32 @@ class TestBoundStarts:
             project.prepare_fit([dataset])
 
 
+def test_prepared_cobyla_run_carries_the_budget():
+    project = Project()
+    project.default_model()
+    model = project.models[0]
+    model.scale.fixed = model.background.fixed = False
+    dataset = _data()
+    dataset.model = model
+    project.minimizer = Minimizers.LMFit_cobyla
+    project.fit_settings.set_option('rhobeg', 0.1)
+
+    prepared = project.prepare_fit([dataset])
+
+    n_free = len(model.get_free_parameters())
+    budget = 2000 * (n_free + 1)
+    assert prepared.fit_kwargs['minimizer_kwargs']['options'] == {'maxiter': budget, 'rhobeg': 0.1}
+
+    # A per-call scipy option replaces only itself, for that call.
+    for given, expected in (
+        ({'catol': 1e-5}, {'maxiter': budget, 'rhobeg': 0.1, 'catol': 1e-5}),
+        ({'rhobeg': 0.5}, {'maxiter': budget, 'rhobeg': 0.5}),
+        ({'maxiter': 7}, {'maxiter': 7, 'rhobeg': 0.1}),
+    ):
+        assert prepared.call_kwargs(minimizer_kwargs={'options': given})['minimizer_kwargs']['options'] == expected
+    assert prepared.fit_kwargs['minimizer_kwargs']['options'] == {'maxiter': budget, 'rhobeg': 0.1}
+
+
 class TestArrayOwnership:
     @pytest.mark.parametrize('objective', ['hybrid', 'legacy_mask'])
     def test_editing_the_dataset_does_not_reach_a_prepared_run(self, objective):

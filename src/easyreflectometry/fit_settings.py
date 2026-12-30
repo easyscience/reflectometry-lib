@@ -21,9 +21,9 @@ The catalogue is deliberately small: the step size, population, strategy and
 trust-region settings the requirements name, and BUMPS' restarts (``starts``,
 ``jump``; with ``starts`` above 1 BUMPS runs the method that many times and
 keeps the best, a guard against stopping in a local minimum). Options outside
-it can still be passed per call by notebook users. LMFit's ``powell`` and
-``cobyla`` have none: their scipy options travel in one ``options`` mapping
-that replaces LMFit's own, iteration budget included.
+it can still be passed per call by notebook users. LMFit's ``cobyla`` takes
+``rhobeg``, passed in scipy's ``options`` mapping together with the iteration
+budget LMFit would have put there; ``powell`` has no option of its own.
 """
 
 from __future__ import annotations
@@ -133,6 +133,15 @@ _OPTIONS: dict[tuple[str, str], tuple[MinimizerOption, ...]] = {
     ),
     ('lm', 'least_squares'): (
         MinimizerOption('diff_step', 'float', 'Relative step for the finite-difference Jacobian.', bounds=(0.0, None)),
+    ),
+    ('lm', 'cobyla'): (
+        MinimizerOption(
+            'rhobeg',
+            'float',
+            "Initial step, in LMFit's internal variables (a parameter with two limits spans -pi/2 to pi/2); scipy uses 1.",
+            bounds=(0.0, None),
+            exclusive=(True, False),
+        ),
     ),
     ('lm', 'differential_evolution'): (
         MinimizerOption('strategy', 'enum', 'Differential evolution strategy.', choices=_DE_STRATEGIES),
@@ -252,15 +261,37 @@ class FitSettings:
         """
         return dict(self.engine_options.get(self.minimizer.name, {}))
 
-    def engine_kwargs(self) -> dict:
+    def engine_kwargs(self, n_free: int | None = None) -> dict:
         """The per-call keyword arguments for the selected minimizer.
 
         LMFit: ``minimizer_kwargs`` with the options and the tolerance under its
         method's keyword. DFO-LS and BUMPS: the options as plain keyword
         arguments (BUMPS' tolerance and budget are core fitter attributes).
+
+        ``LMFit_cobyla`` takes ``rhobeg`` in scipy's ``options`` mapping. That
+        mapping replaces the one LMFit builds, so the iteration budget goes in
+        with it: ``max_evaluations``, or LMFit's own default for ``n_free``
+        parameters.
+
+        Parameters
+        ----------
+        n_free : int | None, optional
+            Number of free parameters of the fit; used only for the
+            ``LMFit_cobyla`` budget. By default, None.
+
+        Raises
+        ------
+        ValueError
+            If an option is invalid, or ``LMFit_cobyla`` has a ``rhobeg`` and
+            neither ``max_evaluations`` nor ``n_free`` is given.
         """
         options = validate_options(self.minimizer, self.active_options())
         if self.minimizer.package == 'lm':
+            if self.minimizer.method == 'cobyla' and 'rhobeg' in options:
+                if self.max_evaluations is None and n_free is None:
+                    raise ValueError('LMFit_cobyla with rhobeg needs max_evaluations or the number of free parameters.')
+                budget = self.max_evaluations if self.max_evaluations is not None else 2000 * (n_free + 1)
+                options = {'options': {'maxiter': budget, 'rhobeg': options['rhobeg']}}
             keyword = _LMFIT_TOLERANCE_KEYWORD.get(self.minimizer.method)
             if self.tolerance is not None and keyword is not None:
                 options[keyword] = self.tolerance

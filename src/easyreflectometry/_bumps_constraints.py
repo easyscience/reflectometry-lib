@@ -23,6 +23,9 @@ module-level ``FitDriver`` binding.
 Only problems whose model exposes a ``.pars`` mapping are touched; any
 other problem passes through the shim untouched.
 
+The same wrapper also substitutes the scaled Newton fitter while
+``_bumps_newton.applied()`` is active.
+
 Nothing here is passed to the core as a keyword: ``Bumps.fit`` accepts
 arbitrary ``**kwargs`` and would swallow an unrecognised one without
 complaint, which is exactly the silent-unconstrained-fit failure this
@@ -39,6 +42,8 @@ from typing import Optional
 
 from easyscience.fitting.minimizers import minimizer_bumps
 from easyscience.fitting.samplers import sampler_bumps
+
+from easyreflectometry._bumps_newton import fitclass_for
 
 #: Raised for engines that cannot enforce inequality constraints. The wording is
 #: matched by the test suite and printed in the constraints tutorial, so keep it
@@ -80,6 +85,8 @@ def _patch(module) -> None:
         # fallback covers a caller using BUMPS' (fitclass, problem) order.
         problem = kwargs.get('problem', args[1] if len(args) > 1 else None)
         _attach_constraints(problem)
+        if 'fitclass' in kwargs:
+            kwargs['fitclass'] = fitclass_for(kwargs['fitclass'])
         return original(*args, **kwargs)
 
     FitDriver.__name__ = getattr(original, '__name__', 'FitDriver')

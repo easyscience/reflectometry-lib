@@ -57,6 +57,57 @@ Notebook path, model resolution, both fixtures:
   2.1 Å. That is a different model reaching its own minimum, not a
   minimizer leaving the right one; an answer obtained with a constant
   dQ/Q (refnx's, say) is not the optimum of the measured resolution.
-- **BUMPS newton is the weak one.** From the same ±5 % starts it reached
-  the reference in 0 of 10 on either fixture (median 904 on e361, 2345
-  on `example.ort`), though it stays at the optimum when started there.
+- **BUMPS newton ran in raw parameter units.** From the same ±5 % starts
+  it reached the reference in 0 of 10 on either fixture, though it
+  stayed at the optimum when started there. BUMPS gives its quasi-Newton
+  method no parameter scale, so a background near 1e-7 and a thickness
+  near 250 got the same first step, and it stopped after a step or two.
+  Fits run through the library now use `ScaledBFGSFit`
+  (`src/easyreflectometry/_bumps_newton.py`), which scales each
+  parameter by its range and mirrors it at its bounds. The measurements
+  are below.
+
+## BUMPS newton, scaled (2026-12-30)
+
+Environment: `pixi run python` with Python 3.13, easyscience 3.0.2,
+bumps 1.1.0, lmfit 1.3.4, scipy 1.18.1. The upstream bound starts were
+run with scipy 1.16.2.
+
+Random starts are `OPTIMUM` plus uniform offsets within the given
+fraction of each range, `numpy.random.default_rng(1)`, clipped to the
+bounds. Bound starts are `OPTIMUM` with one parameter on its lower or
+upper bound, for each parameter in turn. "Reached" is a final cost
+within 0.1 % of the reference; "worst" is the largest final cost over
+the reference.
+
+| Starts                        | Upstream `BFGSFit`   | `ScaledBFGSFit`     |
+| ----------------------------- | -------------------- | ------------------- |
+| `e361r.txt`, ±5 %, 10         | 0 reached, worst 4.3 | 10 reached          |
+| `example.ort`, ±5 %, 10       | 0 reached, worst 2.7 | 10 reached          |
+| `e361r.txt`, ±20 %, 10        | 0 reached, worst 35  | 8 reached, worst 32 |
+| `example.ort`, ±20 %, 10      | 0 reached, worst 31  | 10 reached          |
+| `e361r.txt`, on a bound, 12   | worst 491            | 12 reached          |
+| `example.ort`, on a bound, 14 | worst 171            | 14 reached          |
+| At the optimum, both          | stays                | stays (within 1e-6) |
+
+It is still a local method: from ±20 % it can end in another minimum.
+
+With an inequality constraint, on `e361r.txt`: oxide plus film thickness
+below a limit, where the sum is 224.9 at the optimum. Values are the
+final cost over the unconstrained reference.
+
+| Case                                          | Upstream    | `ScaledBFGSFit` | `Bumps_simplex` |
+| --------------------------------------------- | ----------- | --------------- | --------------- |
+| Limit 400 (not reached), 5 starts             | 1.31 - 3.80 | 1.00            | 1.00 - 1.02     |
+| Limit 222 (reached), 5 starts that satisfy it | 3.61 - 3.95 | 1.72 - 3.27     | 1.10 - 1.83     |
+| Limit 222, started at the optimum             | stays there | stays there     | moves inside    |
+
+Newton keeps to a constraint its start satisfies, but stops at the limit
+before the best point on it. Started at the optimum, which violates the
+limit of 222, it stayed there and left the constraint violated.
+
+## The original complaint (closed 2026-12-30)
+
+The data of the original complaint was never in either repository and is
+not available. By decision of 2026-12-30 (issue 425) the complaint is
+closed on the two fixtures and the findings above.

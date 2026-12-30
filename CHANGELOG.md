@@ -1,5 +1,16 @@
 # Unreleased
 
+## Fitting
+
+- Fixed: `Bumps_newton` ran in raw parameter units and stopped after a
+  step or two on reflectivity models. Fits run through the library now
+  scale each parameter by its range and mirror it at its limits. From
+  starts within 5 % of the range around the optimum it reached the
+  optimum in 10 of 10 runs on each test dataset, against none before. It
+  is still a local method.
+- New: `LMFit_cobyla` takes `rhobeg`, its initial step, as a method
+  option. The evaluation budget is kept.
+
 ## Performance
 
 - Changed: a refnx evaluation picks its number of threads from the size

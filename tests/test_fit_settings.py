@@ -261,6 +261,20 @@ class TestSerialization:
         assert settings.engine_options == {'LMFit_leastsq': {'epsfcn': 1e-6}}
         assert len(report) == 3
 
+    def test_cobyla_rhobeg_round_trips(self):
+        engine_options = {'DFO_leastsq': {'rhobeg': 0.5}, 'LMFit_cobyla': {'rhobeg': 0.1}}
+        settings = FitSettings(minimizer=Minimizers.LMFit_cobyla, engine_options=engine_options)
+        restored, report = FitSettings.from_dict(settings.to_dict())
+        assert report == []
+        assert restored.active_options() == {'rhobeg': 0.1}
+        restored.minimizer = Minimizers.DFO_leastsq
+        assert restored.active_options() == {'rhobeg': 0.5}
+
+    def test_an_invalid_stored_cobyla_rhobeg_is_dropped(self):
+        settings, report = FitSettings.from_dict({'engine_options': {'LMFit_cobyla': {'rhobeg': -1}}})
+        assert settings.engine_options == {}
+        assert len(report) == 1
+
 
 class TestOptions:
     @pytest.mark.parametrize(
@@ -316,7 +330,7 @@ class TestOptions:
             (Minimizers.Bumps_newton, ['starts', 'jump']),
             (Minimizers.Bumps_lm, ['starts', 'jump']),
             (Minimizers.LMFit_powell, []),
-            (Minimizers.LMFit_cobyla, []),
+            (Minimizers.LMFit_cobyla, ['rhobeg']),
         ],
     )
     def test_option_catalogue(self, minimizer, names):
@@ -332,6 +346,42 @@ class TestOptions:
         settings.set_option('starts', 3)
         settings.set_option('jump', 0.1)
         assert settings.engine_kwargs() == {'starts': 3, 'jump': 0.1}
+
+    @pytest.mark.parametrize('value', [0, -0.1, float('inf'), True, '0.1'])
+    def test_invalid_cobyla_rhobeg_is_rejected(self, value):
+        settings = FitSettings(minimizer=Minimizers.LMFit_cobyla)
+        settings.set_option('rhobeg', 0.1)
+        with pytest.raises(ValueError):
+            settings.set_option('rhobeg', value)
+        assert settings.engine_options == {'LMFit_cobyla': {'rhobeg': 0.1}}
+
+    def test_cobyla_rhobeg_travels_in_options_with_the_budget(self):
+        settings = FitSettings(minimizer=Minimizers.LMFit_cobyla, tolerance=1e-4, max_evaluations=40)
+        settings.set_option('rhobeg', 0.1)
+        assert settings.engine_kwargs() == {'minimizer_kwargs': {'options': {'maxiter': 40, 'rhobeg': 0.1}, 'tol': 1e-4}}
+        settings.max_evaluations = None
+        assert settings.engine_kwargs(n_free=6)['minimizer_kwargs']['options'] == {'maxiter': 14000, 'rhobeg': 0.1}
+
+    def test_cobyla_rhobeg_without_a_budget_or_free_count_raises(self):
+        settings = FitSettings(minimizer=Minimizers.LMFit_cobyla)
+        settings.set_option('rhobeg', 0.1)
+        with pytest.raises(ValueError, match='needs max_evaluations or the number of free parameters'):
+            settings.engine_kwargs()
+
+    @pytest.mark.parametrize(
+        ('minimizer', 'options', 'expected'),
+        [
+            (Minimizers.LMFit_cobyla, {}, {'minimizer_kwargs': {'tol': 1e-4}}),
+            (Minimizers.LMFit_leastsq, {'epsfcn': 1e-6}, {'minimizer_kwargs': {'epsfcn': 1e-6, 'ftol': 1e-4}}),
+            (Minimizers.DFO_leastsq, {'rhobeg': 0.5}, {'rhobeg': 0.5}),
+        ],
+    )
+    def test_engine_kwargs_ignores_n_free_elsewhere(self, minimizer, options, expected):
+        settings = FitSettings(minimizer=minimizer, tolerance=1e-4)
+        for name, value in options.items():
+            settings.set_option(name, value)
+        assert settings.engine_kwargs() == expected
+        assert settings.engine_kwargs(n_free=6) == expected
 
     def test_options_are_kept_per_minimizer(self):
         settings = FitSettings(minimizer=Minimizers.LMFit_cobyla)
@@ -500,6 +550,25 @@ class TestNativeBoundary:
         project.fit_settings.tolerance = 1e-6
         result = project.fitter.fit_single_data_set_1d(_dataset())
         assert result.n_evaluations > 0
+
+    @pytest.mark.slow
+    def test_cobyla_rhobeg_keeps_the_budget(self, monkeypatch):
+        seen = []
+        scipy_minimize = lmfit.minimizer.scipy_minimize
+
+        def recording_minimize(*args, **kwargs):
+            seen.append(dict(kwargs['options']))
+            return scipy_minimize(*args, **kwargs)
+
+        monkeypatch.setattr(lmfit.minimizer, 'scipy_minimize', recording_minimize)
+        project = self._project(Minimizers.LMFit_cobyla)
+        project.fit_settings.max_evaluations = 40
+        project.fit_settings.set_option('rhobeg', 0.1)
+
+        result = project.fitter.fit_single_data_set_1d(_dataset())
+
+        assert seen == [{'maxiter': 40, 'rhobeg': 0.1}]
+        assert result.n_evaluations <= 40
 
     def test_a_switch_on_the_project_fitter_is_the_engine_that_runs(self):
         from easyscience.fitting.minimizers.minimizer_bumps import Bumps
