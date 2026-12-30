@@ -58,25 +58,27 @@ Notebook path, model resolution, both fixtures:
   minimizer leaving the right one; an answer obtained with a constant
   dQ/Q (refnx's, say) is not the optimum of the measured resolution.
 - **BUMPS newton ran in raw parameter units.** From the same ±5 % starts
-  it reached the reference in 0 of 10 on either fixture, though it stayed
-  at the optimum when started there. BUMPS gives its quasi-Newton method
-  no parameter scale, so a background near 1e-7 and a thickness near 250
-  got the same first step, and it stopped after a step or two. Fits run
-  through the library now use `ScaledBFGSFit`
-  (`src/easyreflectometry/_bumps_newton.py`), which scales each parameter
-  by its range and mirrors it at its bounds. The measurements are below.
+  it reached the reference in 0 of 10 on either fixture, though it
+  stayed at the optimum when started there. BUMPS gives its quasi-Newton
+  method no parameter scale, so a background near 1e-7 and a thickness
+  near 250 got the same first step, and it stopped after a step or two.
+  Fits run through the library now use `ScaledBFGSFit`
+  (`src/easyreflectometry/_bumps_newton.py`), which scales each
+  parameter by its range and mirrors it at its bounds. The measurements
+  are below.
 
 ## BUMPS newton, scaled (2026-12-30)
 
-Environment: `pixi run python` with Python 3.13, easyscience 3.0.2, bumps
-1.1.0, lmfit 1.3.4, scipy 1.18.1. The upstream bound starts were run with
-scipy 1.16.2.
+Environment: `pixi run python` with Python 3.13, easyscience 3.0.2,
+bumps 1.1.0, lmfit 1.3.4, scipy 1.18.1. The upstream bound starts were
+run with scipy 1.16.2.
 
-Random starts are `OPTIMUM` plus uniform offsets within the given fraction
-of each range, `numpy.random.default_rng(1)`, clipped to the bounds. Bound
-starts are `OPTIMUM` with one parameter on its lower or upper bound, for
-each parameter in turn. "Reached" is a final cost within 0.1 % of the
-reference; "worst" is the largest final cost over the reference.
+Random starts are `OPTIMUM` plus uniform offsets within the given
+fraction of each range, `numpy.random.default_rng(1)`, clipped to the
+bounds. Bound starts are `OPTIMUM` with one parameter on its lower or
+upper bound, for each parameter in turn. "Reached" is a final cost
+within 0.1 % of the reference; "worst" is the largest final cost over
+the reference.
 
 | Starts                        | Upstream `BFGSFit`   | `ScaledBFGSFit`     |
 | ----------------------------- | -------------------- | ------------------- |
@@ -91,8 +93,8 @@ reference; "worst" is the largest final cost over the reference.
 It is still a local method: from ±20 % it can end in another minimum.
 
 With an inequality constraint, on `e361r.txt`: oxide plus film thickness
-below a limit, where the sum is 224.9 at the optimum. Values are the final
-cost over the unconstrained reference.
+below a limit, where the sum is 224.9 at the optimum. Values are the
+final cost over the unconstrained reference.
 
 | Case                                          | Upstream    | `ScaledBFGSFit` | `Bumps_simplex` |
 | --------------------------------------------- | ----------- | --------------- | --------------- |
