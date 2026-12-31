@@ -7,13 +7,20 @@ from __future__ import annotations
 import hashlib
 import json
 import warnings
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Callable
+from typing import Sequence
 
 import numpy as np
 from easyscience.fitting.engine_base import PARAMETER_PREFIX
 
+from easyreflectometry.fit_settings import check_credible_level
+
 if TYPE_CHECKING:
+    from easyscience.variable import Parameter
+
     from easyreflectometry.model import ResolutionFunction
 
 try:
@@ -109,6 +116,21 @@ class PosteriorResults:
     :type logp: np.ndarray | None
     :param sampler_state: Raw sampler state object (e.g. BUMPS ``DreamState``), or ``None``.
     :type sampler_state: Any | None
+    :param chains: The same draws per chain, shape ``(n_chains, n_draws, n_params)``.
+    :type chains: np.ndarray | None
+    :param generations: Generation in which each of the ``n_draws`` was drawn.
+    :type generations: np.ndarray | None
+    :param selection: The :class:`~easyreflectometry.analysis.chain.ChainSelection`
+        that picked the draws, with its ``discard`` resolved to a number.
+    :param auto_discard: Stored generations the run's own trim discards.
+    :type auto_discard: int | None
+    :param burn_detected: ``False`` when BUMPS found no equilibrium and its trim
+        kept the last half of the chain.
+    :type burn_detected: bool | None
+    :param dropped_chains: Indices of the stored chains left out as outliers.
+    :type dropped_chains: tuple[int, ...]
+    :param acceptance_rate: Mean acceptance rate, as a fraction.
+    :type acceptance_rate: float | None
     """
 
     def __init__(
@@ -117,11 +139,26 @@ class PosteriorResults:
         param_names: list[str],
         logp: np.ndarray | None = None,
         sampler_state: Any | None = None,
+        *,
+        chains: np.ndarray | None = None,
+        generations: np.ndarray | None = None,
+        selection: Any | None = None,
+        auto_discard: int | None = None,
+        burn_detected: bool | None = None,
+        dropped_chains: tuple[int, ...] = (),
+        acceptance_rate: float | None = None,
     ):
         self.draws = np.asarray(draws)
         self.param_names = list(param_names)
         self.logp = np.asarray(logp) if logp is not None else None
         self.sampler_state = sampler_state
+        self.chains = chains
+        self.generations = generations
+        self.selection = selection
+        self.auto_discard = auto_discard
+        self.burn_detected = burn_detected
+        self.dropped_chains = dropped_chains
+        self.acceptance_rate = acceptance_rate
 
     def __repr__(self) -> str:
         n_samples, n_params = self.draws.shape
@@ -144,14 +181,15 @@ class PosteriorResults:
         """
         return plot_corner(self.draws, self.param_names)
 
-    def trace(self, **kwargs) -> None:
-        """Plot MCMC trace plot.
+    def trace(self, **kwargs) -> Any:
+        """Plot the MCMC trace, one line per chain when :attr:`chains` is set.
 
-        Requires the ``arviz`` library.
-
-        :param kwargs: Additional keyword arguments passed to ``arviz.plot_trace``.
+        :param kwargs: Additional keyword arguments passed to :func:`plot_trace`.
+        :return: What :func:`plot_trace` returns.
         """
-        plot_trace(self.draws, self.param_names, **kwargs)
+        if self.chains is None:
+            return plot_trace(self.draws, self.param_names, **kwargs)
+        return plot_trace(self.chains, self.param_names, generations=self.generations, **kwargs)
 
     def distribution(self) -> Any:
         """Return the per-parameter marginal posterior distributions as a Plotly Figure.
@@ -187,15 +225,14 @@ class PosteriorResults:
     def gelman_rubin(self) -> dict | None:
         """Compute the Gelman-Rubin R-hat convergence diagnostic.
 
-        Requires the ``arviz`` library and posterior draws with at least
-        two chains, i.e. shape ``(n_chains, n_draws, n_params)`` with
-        ``n_chains >= 2``. R-hat is undefined for a single chain.
+        Requires the ``arviz`` library and at least two chains: in
+        :attr:`chains`, or in :attr:`draws` of shape ``(n_chains, n_draws,
+        n_params)``. R-hat is undefined for a single chain.
 
         :return: Dictionary mapping parameter name to R-hat value, or ``None``
             if ``arviz`` is not available.
         :rtype: dict | None
-        :raises ValueError: If ``self.draws`` does not contain at least two
-            chains.
+        :raises ValueError: If there are not at least two chains.
         """
         if not _HAS_ARVIZ:
             warnings.warn(
@@ -203,21 +240,29 @@ class PosteriorResults:
                 UserWarning,
             )
             return None
-        if self.draws.ndim < 3 or self.draws.shape[0] < 2:
+        chains = self.draws if self.chains is None else self.chains
+        if chains.ndim < 3 or chains.shape[0] < 2:
             raise ValueError(
                 'Gelman-Rubin R-hat requires posterior draws with at least 2 chains '
                 '(shape ``(n_chains, n_draws, n_params)`` with ``n_chains >= 2``).'
             )
-        data = _to_arviz_data(self.draws, self.param_names)
+        data = _to_arviz_data(chains, self.param_names)
         rhat = _arviz.rhat(data)
         return {name: float(rhat[name].values) for name in self.param_names}
 
 
-def posterior_summary(draws: np.ndarray, param_names: list[str]) -> str:
-    """Return a formatted summary table with mean, sd, and the equal-tailed
-    2.5%/97.5% posterior quantiles for each parameter.
+def _tail_percentiles(credible_level: float) -> tuple[float, float]:
+    """The two percentiles that bound the equal-tailed interval of ``credible_level``."""
+    check_credible_level(credible_level)
+    # Rounded: 100 * (1 - 0.95) / 2 is 2.5000000000000022 in floating point, which labels would show.
+    return round(50 * (1 - credible_level), 9), round(50 * (1 + credible_level), 9)
 
-    The reported interval is the equal-tailed 95% credible interval; it is
+
+def posterior_summary(draws: np.ndarray, param_names: list[str], credible_level: float = 0.95) -> str:
+    """Return a formatted summary table with mean, sd, and the equal-tailed
+    posterior quantiles (2.5%/97.5% by default) for each parameter.
+
+    The reported interval is the equal-tailed credible interval; it is
     not a highest-density interval (HDI) and the two coincide only for
     symmetric unimodal posteriors.
 
@@ -225,14 +270,18 @@ def posterior_summary(draws: np.ndarray, param_names: list[str]) -> str:
     :type draws: np.ndarray
     :param param_names: Parameter names (one per column).
     :type param_names: list[str]
+    :param credible_level: Probability inside the interval, between 0 and 1.
+    :type credible_level: float
     :return: Formatted summary table as a string.
     :rtype: str
     """
     draws = np.asarray(draws)
-    lines = [f'{"parameter":<30s} {"mean":>10s} {"sd":>10s} {"q2.5%":>10s} {"q97.5%":>10s}']
+    percentiles = _tail_percentiles(credible_level)
+    low_label, high_label = (f'q{percentile:g}%' for percentile in percentiles)
+    lines = [f'{"parameter":<30s} {"mean":>10s} {"sd":>10s} {low_label:>10s} {high_label:>10s}']
     for i, name in enumerate(param_names):
         col = draws[:, i]
-        lo, hi = np.percentile(col, [2.5, 97.5])
+        lo, hi = np.percentile(col, percentiles)
         lines.append(f'{name:<30s} {col.mean():>10.4f} {col.std():>10.4f} {lo:>10.4f} {hi:>10.4f}')
     return '\n'.join(lines)
 
@@ -720,7 +769,23 @@ def plot_corner(draws: np.ndarray, param_names: list[str]) -> Any:
     return fig
 
 
-def plot_trace(draws: np.ndarray, param_names: list[str], return_figure: bool = False, **kwargs) -> Any:
+_TRACE_MAX_POINTS = 500
+_TRACE_COLOR = '#1f77b4'
+_TRACE_DROPPED_COLOR = '#d62728'
+
+
+def plot_trace(
+    draws: np.ndarray,
+    param_names: list[str],
+    return_figure: bool = False,
+    *,
+    generations: np.ndarray | None = None,
+    kept_from: int | None = None,
+    dropped_chains: Sequence[int] = (),
+    histogram_draws: np.ndarray | None = None,
+    max_chains: int = 40,
+    **kwargs,
+) -> Any:
     """Plot MCMC trace plot.
 
     When *return_figure* is ``True`` a Plotly ``Figure`` is returned instead of
@@ -733,7 +798,20 @@ def plot_trace(draws: np.ndarray, param_names: list[str], return_figure: bool = 
     :param param_names: Parameter names (one per column).
     :type param_names: list[str]
     :param return_figure: Return a Plotly Figure instead of rendering inline.
+        The parameters below apply to that figure only.
     :type return_figure: bool
+    :param generations: Generation of each draw, for the x axis; the draw index by default.
+    :type generations: np.ndarray | None
+    :param kept_from: Generation from which the draws are kept. The part before it is shaded.
+    :type kept_from: int | None
+    :param dropped_chains: Indices of chains left out of the posterior, drawn in another colour.
+    :type dropped_chains: Sequence[int]
+    :param histogram_draws: Draws of the histograms, shape ``(n_samples, n_params)``;
+        all of ``draws`` by default.
+    :type histogram_draws: np.ndarray | None
+    :param max_chains: Largest number of chains drawn. Dropped chains come first,
+        the others are a random subset.
+    :type max_chains: int
     :param kwargs: Additional keyword arguments passed to ``arviz.plot_trace``
         when *return_figure* is ``False``.
     :return: Plotly Figure when *return_figure* is ``True``, otherwise ``None``.
@@ -756,53 +834,51 @@ def plot_trace(draws: np.ndarray, param_names: list[str], return_figure: bool = 
             return None
 
         n_params = len(param_names)
-        n_chains = draws.shape[0]
+        n_chains, n_draws, _ = draws.shape
+        generations = np.arange(n_draws) if generations is None else np.asarray(generations)
+        histogram_draws = draws.reshape(-1, n_params) if histogram_draws is None else np.asarray(histogram_draws)
+        dropped = list(dropped_chains)[:max_chains]
+        good = [c for c in range(n_chains) if c not in dropped_chains]
+        n_good = min(len(good), max_chains - len(dropped))
+        shown = sorted([*dropped, *np.random.default_rng(0).choice(good, n_good, replace=False)] if n_good else dropped)
+        stride = -(-n_draws // _TRACE_MAX_POINTS)
         fig = make_subplots(
             rows=n_params,
             cols=2,
             column_widths=[0.6, 0.4],
         )
-        colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728']
         for i, name in enumerate(param_names):
             row = i + 1
-            show_legend = i == 0
-            for c in range(n_chains):
-                chain_draws = draws[c, :, i]
-                color = colors[c % len(colors)]
+            for c in shown:
                 fig.add_trace(
+                    # Not Scattergl: it stays blank where WebGL is unavailable.
                     go.Scatter(
-                        y=chain_draws,
+                        x=generations[::stride],
+                        y=draws[c, ::stride, i],
                         mode='lines',
-                        line=dict(color=color, width=1),
+                        line=dict(color=_TRACE_DROPPED_COLOR if c in dropped else _TRACE_COLOR, width=1),
+                        opacity=0.3,
                         name=f'chain {c}',
-                        legendgroup=f'chain {c}',
-                        showlegend=show_legend,
+                        showlegend=False,
                     ),
                     row=row,
                     col=1,
                 )
-                fig.add_trace(
-                    go.Histogram(
-                        x=chain_draws,
-                        marker_color=color,
-                        opacity=0.6,
-                        name=f'chain {c}',
-                        legendgroup=f'chain {c}',
-                        showlegend=show_legend,
-                        nbinsx=40,
-                    ),
-                    row=row,
-                    col=2,
-                )
+            if kept_from is not None:
+                fig.add_vrect(x0=generations[0], x1=kept_from, fillcolor='grey', opacity=0.2, line_width=0, row=row, col=1)
+                fig.add_vline(x=kept_from, line=dict(color='black', width=1, dash='dash'), row=row, col=1)
+            fig.add_trace(
+                go.Histogram(x=histogram_draws[:, i], marker_color=_TRACE_COLOR, opacity=0.6, showlegend=False, nbinsx=40),
+                row=row,
+                col=2,
+            )
             fig.update_yaxes(title_text=name, title_font=dict(size=10), row=row, col=1)
             fig.update_xaxes(title_text=name, title_font=dict(size=10), row=row, col=2)
             fig.update_yaxes(title_text='Count', title_font=dict(size=10), row=row, col=2)
-        fig.update_xaxes(title_text='Draw index', title_font=dict(size=10), row=n_params, col=1)
-        fig.update_layout(
-            height=max(300, 200 * n_params),
-            barmode='overlay',
-            legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1, font=dict(size=10)),
-        )
+        fig.update_xaxes(title_text='Generation', title_font=dict(size=10), row=n_params, col=1)
+        fig.update_layout(height=max(300, 200 * n_params))
+        if len(shown) < n_chains:
+            fig.update_layout(title=f'{len(shown)} of {n_chains} chains')
         return fig
 
     _require_arviz()
@@ -930,6 +1006,7 @@ def plot_distribution(
     param_names: list[str],
     logp: np.ndarray | None = None,
     return_figure: bool = False,
+    credible_level: float = 0.95,
     **kwargs,
 ) -> Any:
     """Plot marginal posterior distributions for each parameter.
@@ -940,7 +1017,7 @@ def plot_distribution(
     * the posterior **histogram** (probability-density normalised),
     * a smooth **Gaussian-KDE marginal** density curve (requires ``scipy``;
       omitted if unavailable or the samples are degenerate),
-    * a shaded **95% credible interval** (equal-tailed 2.5/97.5 percentiles),
+    * a shaded, equal-tailed **credible interval** (95% by default),
     * a dashed **median** line, and
     * a dotted **best posterior sample** line when *logp* is supplied.
 
@@ -956,6 +1033,8 @@ def plot_distribution(
     :type logp: np.ndarray | None
     :param return_figure: Return a Plotly Figure instead of rendering inline.
     :type return_figure: bool
+    :param credible_level: Probability inside the shaded interval, between 0 and 1.
+    :type credible_level: float
     :param kwargs: Additional keyword arguments (currently unused).
     :return: Plotly Figure when *return_figure* is ``True``, otherwise ``None``.
     """
@@ -1005,7 +1084,7 @@ def plot_distribution(
 
         density_curve = _posterior_density_curve(values)
         y_range = _posterior_marginal_y_range(values, density_curve)
-        lower, upper = (float(v) for v in np.percentile(values, [2.5, 97.5]))
+        lower, upper = (float(v) for v in np.percentile(values, _tail_percentiles(credible_level)))
 
         # Credible-interval band first so it sits behind the density traces.
         if y_range is not None:
@@ -1015,7 +1094,7 @@ def plot_distribution(
                     x0=lower,
                     x1=upper,
                     y_range=y_range,
-                    name='95% credible interval',
+                    name=f'{100 * credible_level:.6g}% credible interval',
                     color=_POSTERIOR_INTERVAL_95_FILL_COLOR,
                     show_legend=not legend_shown['interval'],
                 ),
@@ -1145,51 +1224,202 @@ def credible_intervals(
     return result
 
 
-def _save_parameter_state(model) -> dict:
-    """Save the current values and errors of all independent parameters in a model.
+@dataclass(frozen=True)
+class PredictiveSamples:
+    """A curve evaluated at a subsample of the posterior draws.
 
-    :param model: A reflectometry model with ``get_all_parameters()``.
-    :return: Dictionary mapping ``unique_name`` to ``(value, error)``.
-    :rtype: dict
+    Attributes
+    ----------
+    x : np.ndarray
+        The q values or depths, shape ``(n_points,)``.
+    samples : np.ndarray
+        One curve per draw, shape ``(n_draws, n_points)``.
     """
-    state = {}
-    for param in model.get_all_parameters():
-        # Dependent parameters (constraints, `Model.total_thickness`) are derived
-        # from the others: they cannot be written back, and restoring the
-        # parameters they follow already restores them.
-        if param.independent:
-            state[param.unique_name] = (param.value, param.error)
-    return state
+
+    x: np.ndarray
+    samples: np.ndarray
+
+    def band(self, level: float = 0.95) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``(median, lower, upper)`` of the curves at each point.
+
+        Parameters
+        ----------
+        level : float, optional
+            Probability inside the equal-tailed interval, between 0 and 1.
+        """
+        low, high = _tail_percentiles(level)
+        median, lower, upper = np.percentile(self.samples, [50, low, high], axis=0)
+        return median, lower, upper
 
 
-def _restore_parameter_state(model, state: dict) -> None:
-    """Restore parameter values and errors from a saved state.
+def predictive_curves(
+    draws: np.ndarray,
+    parameters: Sequence[Parameter],
+    evaluators: Sequence[Callable[[], Any]],
+    *,
+    n_draws: int = 200,
+    seed: int = 0,
+) -> list[list]:
+    """Evaluate functions of the model at a random subsample of the posterior draws.
 
-    :param model: A reflectometry model with ``get_all_parameters()``.
-    :param state: Dictionary mapping ``unique_name`` to ``(value, error)``.
+    The parameters are set to each draw in turn and put back afterwards. The
+    draws are written to the live model, so this must not run while a fit or a
+    sampling evaluates it in another thread.
+
+    Parameters
+    ----------
+    draws : np.ndarray
+        Posterior samples, shape ``(n_samples, n_params)``.
+    parameters : Sequence[Parameter]
+        The parameter behind each column, e.g. from
+        :meth:`~easyreflectometry.fitting.MultiFitter.sampled_parameters`.
+    evaluators : Sequence[Callable[[], Any]]
+        Functions without arguments, each called once per draw.
+    n_draws : int, optional
+        Number of draws to use; all of them when there are fewer.
+    seed : int, optional
+        Seed of the subsample. NumPy's global generator is not used.
+
+    Returns
+    -------
+    list[list]
+        For each evaluator, its result at every draw used.
+
+    Raises
+    ------
+    ValueError
+        There are no draws, ``n_draws`` is below 1, or the columns and the
+        parameters differ in number.
     """
-    for param in model.get_all_parameters():
-        if param.unique_name in state:
-            param.value = state[param.unique_name][0]
-            param.error = state[param.unique_name][1]
+    draws = np.asarray(draws)
+    if n_draws < 1:
+        raise ValueError(f'n_draws must be at least 1, got {n_draws}.')
+    if not len(draws):
+        raise ValueError('There are no posterior draws.')
+    if draws.shape[1] != len(parameters):
+        raise ValueError(f'The draws have {draws.shape[1]} columns but {len(parameters)} parameters were given.')
+    rows = np.sort(np.random.default_rng(seed).choice(len(draws), min(n_draws, len(draws)), replace=False))
+    saved = [parameter.value for parameter in parameters]
+    results = [[] for _ in evaluators]
+    try:
+        for row in rows:
+            for parameter, value in zip(parameters, draws[row]):
+                parameter.value = float(value)
+            for result, evaluate in zip(results, evaluators):
+                result.append(evaluate())
+    finally:
+        for parameter, value in zip(parameters, saved):
+            parameter.value = value
+    return results
 
 
-def _apply_draw(model, draws: np.ndarray, param_names: list[str], row: int) -> None:
-    """Apply a single posterior draw to the model parameters.
+def predictive_reflectivity(
+    draws: np.ndarray,
+    parameters: Sequence[Parameter],
+    model: Any,
+    q: np.ndarray,
+    *,
+    resolution_function: ResolutionFunction | None = None,
+    channel: Any = None,
+    n_draws: int = 200,
+    seed: int = 0,
+) -> PredictiveSamples:
+    """Reflectivity of a model over the posterior; see :func:`predictive_curves` for the common arguments.
 
-    Parameter lookup uses ``unique_name``, matching the BUMPS names after
-    removing the minimizer prefix, which avoids collisions when repeated models
-    or multi-contrast fits contain similarly named parameters.
-
-    :param model: A reflectometry model with ``get_all_parameters()``.
-    :param draws: Posterior samples array.
-    :param param_names: Parameter names matching the columns of ``draws``.
-    :param row: Index of the draw to apply.
+    Parameters
+    ----------
+    model : Any
+        The model to evaluate.
+    q : np.ndarray
+        Where to evaluate it.
+    resolution_function : ResolutionFunction | None, optional
+        Resolution to smear with, typically the dataset's own. By default, the model's.
+    channel : Any, optional
+        Spin channel to evaluate. By default, the unpolarized reflectivity.
     """
-    param_lookup = {p.unique_name: p for p in model.get_all_parameters()}
-    for j, name in enumerate(param_names):
-        if name in param_lookup:
-            param_lookup[name].value = float(draws[row, j])
+    if channel is None and resolution_function is None:
+        fit_func = model.interface.fit_func
+    else:
+        fit_func = model.interface.fit_func_for(channel=channel, resolution_function=resolution_function)
+    q = np.asarray(q)
+    (curves,) = predictive_curves(
+        draws, parameters, [lambda: np.asarray(fit_func(q, model.unique_name))], n_draws=n_draws, seed=seed
+    )
+    return PredictiveSamples(x=q, samples=np.array(curves))
+
+
+def _on_common_grid(profiles: list[tuple[np.ndarray, np.ndarray]], n_points: int = 500) -> PredictiveSamples:
+    """Put ``(z, values)`` profiles, each on its own grid, on one grid spanning them all.
+
+    The depths of a profile move with the sampled thicknesses, so profiles
+    cannot be compared point by point. Beyond its own range a profile keeps
+    its end value, that of the superphase or the substrate.
+    """
+    z = np.linspace(min(z[0] for z, _ in profiles), max(z[-1] for z, _ in profiles), n_points)
+    return PredictiveSamples(x=z, samples=np.array([np.interp(z, own_z, values) for own_z, values in profiles]))
+
+
+def predictive_sld(
+    draws: np.ndarray, parameters: Sequence[Parameter], model: Any, *, n_draws: int = 200, seed: int = 0
+) -> PredictiveSamples:
+    """Nuclear SLD profile of a model over the posterior, on one depth grid; see :func:`predictive_curves`."""
+    (profiles,) = predictive_curves(
+        draws, parameters, [lambda: model.interface.sld_profile(model.unique_name)], n_draws=n_draws, seed=seed
+    )
+    return _on_common_grid(profiles)
+
+
+def predictive_magnetic_sld(
+    draws: np.ndarray, parameters: Sequence[Parameter], model: Any, *, n_draws: int = 200, seed: int = 0
+) -> dict[str, PredictiveSamples]:
+    """Nuclear (``'sld'``) and magnetic (``'rho_m'``) SLD profiles of a magnetic model over the posterior.
+
+    See :func:`predictive_curves` for the arguments.
+    """
+    (profiles,) = predictive_curves(
+        draws, parameters, [lambda: model.interface.magnetic_sld_profile(model.unique_name)], n_draws=n_draws, seed=seed
+    )
+    return {
+        'sld': _on_common_grid([(z, sld) for z, sld, _, _ in profiles]),
+        'rho_m': _on_common_grid([(z, rho_m) for z, _, rho_m, _ in profiles]),
+    }
+
+
+def predictive_volume_fraction(
+    draws: np.ndarray, parameters: Sequence[Parameter], model: Any, *, n_draws: int = 200, seed: int = 0
+) -> dict[str, PredictiveSamples]:
+    """Volume fraction profiles of a model over the posterior, keyed like its current profile.
+
+    Materials that the current profile merges (equal name and SLD) stay merged
+    at every draw, also where their sampled SLDs differ. See
+    :func:`predictive_curves` for the arguments.
+    """
+    from easyreflectometry.sample.volume_fraction import VolumeFractionWarning
+    from easyreflectometry.sample.volume_fraction import volume_fraction_profile
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', VolumeFractionWarning)
+        members = volume_fraction_profile(model.sample).members
+        (profiles,) = predictive_curves(
+            draws,
+            parameters,
+            [lambda: volume_fraction_profile(model.sample, merge_equivalent=False)],
+            n_draws=n_draws,
+            seed=seed,
+        )
+    return {
+        key: _on_common_grid([(profile.z, sum(profile.fractions[name] for name in names)) for profile in profiles])
+        for key, names in members.items()
+    }
+
+
+def _parameters_by_name(model: Any, param_names: list[str]) -> list[Parameter]:
+    """The parameters of ``model`` with these unique names, in order; raises ValueError for an unknown one."""
+    known = {parameter.unique_name: parameter for parameter in model.get_all_parameters()}
+    unknown = [name for name in param_names if name not in known]
+    if unknown:
+        raise ValueError(f'{unknown} are not parameters of the model; pass the sampled parameters as `parameters`.')
+    return [known[name] for name in param_names]
 
 
 def posterior_predictive_reflectivity(
@@ -1199,65 +1429,45 @@ def posterior_predictive_reflectivity(
     q_values: np.ndarray,
     n_samples: int = 200,
     resolution_function: ResolutionFunction | None = None,
+    credible_level: float = 0.95,
+    parameters: Sequence[Parameter] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Compute the posterior predictive reflectivity with credible intervals.
 
-    Parameter values and errors are saved before applying any posterior draw
-    and restored in a ``finally`` block, so the model is not left mutated.
-    The model's resolution function is never touched: a resolution passed in
-    is bound to the evaluator instead. The posterior draws themselves are
-    still applied to the model's parameters for the duration of the call, so
-    this is not safe to run while a fit evaluates the same model in another
-    thread; only the resolution is no longer swapped.
+    The band of :func:`predictive_reflectivity`, with the parameters looked
+    up by name in the model.
 
     :param draws: Posterior samples, shape ``(n_samples_posterior, n_params)``.
     :type draws: np.ndarray
-    :param param_names: Parameter names matching the columns of ``draws``.
+    :param param_names: Unique parameter names matching the columns of ``draws``.
     :type param_names: list[str]
     :param model: A reflectometry model whose ``interface`` provides
         ``fit_func`` and ``fit_func_for``.
     :param q_values: Q values at which to evaluate reflectivity.
     :type q_values: np.ndarray
-    :param n_samples: Number of posterior draws to use (last ``n_samples``).
+    :param n_samples: Number of posterior draws to use, picked at random.
     :type n_samples: int
     :param resolution_function: Resolution to smear with, typically the
         dataset's own (``DataSet1D.resolution_function``), so the band sits on
         the curve the fit compared that dataset to rather than on a
         differently smeared one. ``None`` uses the model's current resolution.
     :type resolution_function: ResolutionFunction | None
-    :return: Tuple of ``(median, lower_95, upper_95)`` reflectivity arrays.
+    :param credible_level: Probability inside the band, between 0 and 1.
+    :type credible_level: float
+    :param parameters: The parameter behind each column. Needed when some of
+        them do not belong to ``model``.
+    :type parameters: Sequence[Parameter] | None
+    :return: Tuple of ``(median, lower, upper)`` reflectivity arrays.
     :rtype: tuple[np.ndarray, np.ndarray, np.ndarray]
+    :raises ValueError: If a column is not a parameter of ``model`` and
+        ``parameters`` is not given.
     """
-    draws = np.asarray(draws)
-    q_values = np.asarray(q_values)
-
-    n_total = draws.shape[0]
-    n_use = min(n_samples, n_total)
-    sample_indices = range(n_total - n_use, n_total)
-
-    # The evaluator carries the resolution; the model's own (calculator state
-    # registered through the model, shared with a fit possibly running in
-    # another thread) is left alone.
-    if resolution_function is None:
-        fit_func = model.interface.fit_func
-    else:
-        fit_func = model.interface.fit_func_for(resolution_function=resolution_function)
-
-    saved_state = _save_parameter_state(model)
-    try:
-        reflectivity_samples = []
-        for i in sample_indices:
-            _apply_draw(model, draws, param_names, i)
-            r_calc = fit_func(q_values, model.unique_name)
-            reflectivity_samples.append(np.asarray(r_calc))
-    finally:
-        _restore_parameter_state(model, saved_state)
-
-    reflectivity_samples = np.array(reflectivity_samples)
-    median = np.median(reflectivity_samples, axis=0)
-    lower = np.percentile(reflectivity_samples, 2.5, axis=0)
-    upper = np.percentile(reflectivity_samples, 97.5, axis=0)
-    return median, lower, upper
+    if parameters is None:
+        parameters = _parameters_by_name(model, param_names)
+    samples = predictive_reflectivity(
+        draws, parameters, model, q_values, resolution_function=resolution_function, n_draws=n_samples
+    )
+    return samples.band(credible_level)
 
 
 def posterior_predictive_sld_profile(
@@ -1265,46 +1475,35 @@ def posterior_predictive_sld_profile(
     param_names: list[str],
     model,
     n_samples: int = 200,
+    credible_level: float = 0.95,
+    parameters: Sequence[Parameter] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Compute the posterior predictive SLD profile with credible intervals.
 
-    Parameter values and errors are saved before applying any posterior draw
-    and restored in a ``finally`` block, so the model is not left mutated.
+    The band of :func:`predictive_sld`, with the parameters looked up by name
+    in the model.
 
     :param draws: Posterior samples, shape ``(n_samples_posterior, n_params)``.
     :type draws: np.ndarray
-    :param param_names: Parameter names matching the columns of ``draws``.
+    :param param_names: Unique parameter names matching the columns of ``draws``.
     :type param_names: list[str]
     :param model: A reflectometry model with ``interface.sld_profile``.
-    :param n_samples: Number of posterior draws to use (last ``n_samples``).
+    :param n_samples: Number of posterior draws to use, picked at random.
     :type n_samples: int
-    :return: Tuple of ``(z, median, lower_95, upper_95)`` SLD profile arrays.
+    :param credible_level: Probability inside the band, between 0 and 1.
+    :type credible_level: float
+    :param parameters: The parameter behind each column. Needed when some of
+        them do not belong to ``model``.
+    :type parameters: Sequence[Parameter] | None
+    :return: Tuple of ``(z, median, lower, upper)`` SLD profile arrays.
     :rtype: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    :raises ValueError: If a column is not a parameter of ``model`` and
+        ``parameters`` is not given.
     """
-    draws = np.asarray(draws)
-
-    n_total = draws.shape[0]
-    n_use = min(n_samples, n_total)
-    sample_indices = range(n_total - n_use, n_total)
-
-    saved_state = _save_parameter_state(model)
-    try:
-        sld_samples = []
-        z_shared = None
-        for i in sample_indices:
-            _apply_draw(model, draws, param_names, i)
-            z, sld = model.interface.sld_profile(model.unique_name)
-            if z_shared is None:
-                z_shared = np.asarray(z)
-            sld_samples.append(np.asarray(sld))
-    finally:
-        _restore_parameter_state(model, saved_state)
-
-    sld_samples = np.array(sld_samples)
-    median = np.median(sld_samples, axis=0)
-    lower = np.percentile(sld_samples, 2.5, axis=0)
-    upper = np.percentile(sld_samples, 97.5, axis=0)
-    return z_shared, median, lower, upper
+    if parameters is None:
+        parameters = _parameters_by_name(model, param_names)
+    samples = predictive_sld(draws, parameters, model, n_draws=n_samples)
+    return samples.x, *samples.band(credible_level)
 
 
 # ===================================================================

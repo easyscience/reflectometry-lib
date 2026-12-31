@@ -3,6 +3,7 @@
 
 
 import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
@@ -827,14 +828,23 @@ def test_fit_per_call_objective_override():
 # ---------------------------------------------------------------------------
 
 
-def _fake_sampling_results(draws=None, param_names=None, state=None, logp=None):
-    """Build a stand-in for the core ``SamplingResults`` returned by ``Sampler.sample``."""
-    res = MagicMock()
-    res.draws = np.ones((10, 2)) if draws is None else draws
-    res.param_names = ['a', 'b'] if param_names is None else param_names
-    res.state = state
-    res.logp = logp
-    return res
+def _fake_sampling_results(param_names=('a', 'b')):
+    """What the core ``Sampler.sample`` returns: here one stored generation of 10 chains."""
+    n_params = len(param_names)
+    state = MagicMock(portion=1.0, thinning=1, total_generations=1)
+    state.chains.return_value = (np.arange(1), np.ones((1, 10, n_params)), np.zeros((1, 10)))
+    state.acceptance_rate.return_value = (np.arange(1), np.array([25.0]))
+    return MagicMock(param_names=list(param_names), state=state)
+
+
+def _use_mock_bumps(fitter):
+    """Give the fitter a core fitter that reports a BUMPS minimizer and two free parameters."""
+    fitter.easy_science_multi_fitter = MagicMock()
+    fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+    fitter.easy_science_multi_fitter.fit_object.get_free_parameters.return_value = [
+        SimpleNamespace(unique_name=name, value=1.0) for name in ('a', 'b')
+    ]
+    return fitter
 
 
 def _patch_sampler(capture, results=None):
@@ -844,7 +854,6 @@ def _patch_sampler(capture, results=None):
     hyperparameters into the ``capture`` dict, and returns ``results`` (a
     fake ``SamplingResults``) from ``sample()``.
     """
-    results = results if results is not None else _fake_sampling_results()
 
     def _ctor(fitter, x, y, weights, **kwargs):
         capture['fitter'] = fitter
@@ -856,7 +865,10 @@ def _patch_sampler(capture, results=None):
 
         def _sample(**sample_kwargs):
             capture.update(sample_kwargs)
-            return results
+            names = [parameter.unique_name for parameter in fitter.fit_object.get_free_parameters()]
+            returned = _fake_sampling_results(names) if results is None else results
+            instance.state = returned.state
+            return returned
 
         instance.sample = MagicMock(side_effect=_sample)
         capture['instance'] = instance
@@ -915,13 +927,9 @@ class TestMCMCSampleBasic:
         model.interface = CalculatorFactory()
         fitter = MultiFitter(model)
 
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
 
-        draws = np.ones((10, 2))
-        sentinel_state = object()
-        logp = np.zeros(10)
-        results = _fake_sampling_results(draws=draws, param_names=['a', 'b'], state=sentinel_state, logp=logp)
+        results = _fake_sampling_results()
 
         capture = {}
 
@@ -935,10 +943,10 @@ class TestMCMCSampleBasic:
 
         # The fitter passed to Sampler is the core MultiFitter
         assert capture['fitter'] is fitter.easy_science_multi_fitter
-        assert result['draws'] is draws
+        assert result['draws'].shape == (10, 2)
         assert result['param_names'] == ['a', 'b']
-        assert result['state'] is sentinel_state
-        assert result['logp'] is logp
+        assert result['state'] is results.state
+        assert result['logp'].shape == (10,)
 
     def test_forwards_hyperparams_to_sampler(self):
         """Samples, burn, thin, population are forwarded to Sampler.sample()."""
@@ -946,8 +954,7 @@ class TestMCMCSampleBasic:
         model.interface = CalculatorFactory()
         fitter = MultiFitter(model)
 
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
 
         capture = {}
 
@@ -969,8 +976,7 @@ class TestMCMCSampleBasic:
         model.interface = CalculatorFactory()
         fitter = MultiFitter(model)
 
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
 
         capture = {}
 
@@ -993,8 +999,7 @@ class TestMCMCSampleInitializer:
         model.interface = CalculatorFactory()
         fitter = MultiFitter(model)
 
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
 
         capture = {}
 
@@ -1007,14 +1012,13 @@ class TestMCMCSampleInitializer:
             fitter.mcmc_sample(data, samples=100, burn=20, thin=2, initializer='lhs')
         assert capture['sampler_kwargs'] == {'init': 'lhs'}
 
-    def test_initializer_none_omits_sampler_kwargs(self):
-        """When initializer is None, sampler_kwargs should be None, not an empty dict."""
+    def test_initializer_none_uses_the_default(self):
+        """When initializer is None, the default of the settings is passed."""
         model = Model()
         model.interface = CalculatorFactory()
         fitter = MultiFitter(model)
 
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
 
         capture = {}
 
@@ -1025,7 +1029,7 @@ class TestMCMCSampleInitializer:
 
         with _patch_sampler(capture):
             fitter.mcmc_sample(data, samples=100, burn=20, thin=2)
-        assert capture['sampler_kwargs'] is None
+        assert capture['sampler_kwargs'] == {'init': 'eps'}
 
 
 class TestMCMCSampleZeroVariance:
@@ -1042,8 +1046,7 @@ class TestMCMCSampleZeroVariance:
 
         capture = {}
 
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
 
         qz = np.linspace(0.01, 0.3, 10)
         r = np.exp(-qz * 50)
@@ -1079,8 +1082,7 @@ class TestMCMCSampleZeroVariance:
 
         capture = {}
 
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
 
         qz = np.linspace(0.01, 0.3, 10)
         r = np.exp(-qz * 50)
@@ -1110,8 +1112,7 @@ class TestMCMCSampleMighellWarningsAndZeroVarianceGuard:
         model = Model()
         model.interface = CalculatorFactory()
         fitter = MultiFitter(model, objective=objective)
-        fitter.easy_science_multi_fitter = MagicMock()
-        fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+        _use_mock_bumps(fitter)
         return fitter
 
     @staticmethod

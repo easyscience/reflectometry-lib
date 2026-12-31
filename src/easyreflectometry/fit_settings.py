@@ -29,6 +29,7 @@ budget LMFit would have put there; ``powell`` has no option of its own.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 from dataclasses import dataclass
 from dataclasses import field
@@ -39,6 +40,9 @@ from easyscience import Minimizers
 DEFAULT_MINIMIZER = Minimizers.LMFit_leastsq
 OBJECTIVES = ('hybrid', 'mighell', 'legacy_mask')
 MODES = ('minimize', 'sample')
+INITIALIZERS = ('eps', 'cov', 'lhs', 'random')
+#: Largest random seed; 31 bits, so that it fits a 32-bit signed integer.
+MAX_SEED = 2**31 - 1
 
 #: Enum aliases a file may carry, resolved to the member the GUI lists
 #: (same package and method).
@@ -218,6 +222,49 @@ def requires_finite_bounds(minimizer: Minimizers) -> bool:
 
 
 @dataclass
+class SamplingSettings:
+    """What a Bayesian (DREAM) sampling run is given; saved with the :class:`FitSettings` that hold it.
+
+    Attributes
+    ----------
+    samples : int
+        Draws to run over all chains, before thinning.
+    burn : int
+        Generations run and discarded first. One generation is one draw of every chain.
+    thin : int
+        Store every ``thin``-th generation only.
+    population : int
+        Chains per free parameter.
+    initializer : str
+        How the chains are started: ``'eps'``, ``'cov'``, ``'lhs'`` or ``'random'``.
+    seed : int | None
+        Random seed, at most :data:`MAX_SEED`; None draws a new one for every run.
+    """
+
+    samples: int = 10000
+    burn: int = 2000
+    thin: int = 1
+    population: int = 10
+    initializer: str = 'eps'
+    seed: int | None = None
+
+    def validate(self) -> None:
+        """Check every field; raises ValueError naming the first offending one."""
+        for name, lowest in (('samples', 1), ('burn', 0), ('thin', 1), ('population', 1)):
+            value = getattr(self, name)
+            if not _is_int(value) or value < lowest:
+                raise ValueError(f'Sampling {name} must be an integer of at least {lowest}, got {value!r}.')
+        if self.initializer not in INITIALIZERS:
+            raise ValueError(f'Unknown sampling initializer {self.initializer!r}; must be one of {INITIALIZERS}.')
+        if self.seed is not None and not (_is_int(self.seed) and 0 <= self.seed <= MAX_SEED):
+            raise ValueError(f'Sampling seed must be an integer from 0 to {MAX_SEED}, got {self.seed!r}.')
+
+    def to_dict(self) -> dict:
+        """Serializable form, as stored in a project file."""
+        return dataclasses.asdict(self)
+
+
+@dataclass
 class FitSettings:
     """Minimizer choice and its settings, as saved in a project.
 
@@ -239,6 +286,10 @@ class FitSettings:
     engine_options : dict[str, dict[str, Any]]
         Method-specific options keyed by minimizer name, then option name, so
         values of one method are neither lost nor applied when switching.
+    sampling : SamplingSettings
+        Settings of a Bayesian sampling run.
+    credible_level : float
+        Probability inside the credible intervals and bands, between 0 and 1.
     """
 
     minimizer: Minimizers = field(default_factory=lambda: DEFAULT_MINIMIZER)
@@ -247,6 +298,8 @@ class FitSettings:
     max_evaluations: int | None = None
     objective: str = 'hybrid'
     engine_options: dict[str, dict[str, Any]] = field(default_factory=dict)
+    sampling: SamplingSettings = field(default_factory=SamplingSettings)
+    credible_level: float = 0.95
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == 'minimizer':
@@ -326,6 +379,8 @@ class FitSettings:
         _check_budget(self.max_evaluations)
         normalize_objective(self.objective)
         _check_trust_region(self.minimizer, self.tolerance, validate_options(self.minimizer, self.active_options()))
+        self.sampling.validate()
+        check_credible_level(self.credible_level)
 
     def configure(self, fitter) -> None:
         """Write the minimizer and generic settings onto a core fitter.
@@ -349,6 +404,8 @@ class FitSettings:
             'max_evaluations': self.max_evaluations,
             'objective': self.objective,
             'engine_options': copy.deepcopy(self.engine_options),
+            'sampling': self.sampling.to_dict(),
+            'credible_level': self.credible_level,
         }
 
     @classmethod
@@ -376,6 +433,7 @@ class FitSettings:
             ('objective', normalize_objective, 'Using hybrid.'),
             ('tolerance', lambda v: _check_tolerance(v, settings.minimizer), 'Using the engine default.'),
             ('max_evaluations', _check_budget, 'Using the engine default.'),
+            ('credible_level', check_credible_level, 'Using 0.95.'),
         ):
             if name not in data:
                 continue
@@ -410,6 +468,21 @@ class FitSettings:
         except ValueError as error:
             report.append(f'{error} Using the engine default.')
             settings.set_option('rhobeg', None)
+
+        sampling = data.get('sampling', {})
+        if not isinstance(sampling, dict):
+            report.append(f'Sampling settings must be a mapping, got {type(sampling).__name__}; using the defaults.')
+            sampling = {}
+        for sampling_field in dataclasses.fields(SamplingSettings):
+            if sampling_field.name not in sampling:
+                continue
+            candidate = dataclasses.replace(settings.sampling, **{sampling_field.name: sampling[sampling_field.name]})
+            try:
+                candidate.validate()
+            except ValueError as error:
+                report.append(f'{error} Using the default.')
+            else:
+                settings.sampling = candidate
         return settings, report
 
 
@@ -429,6 +502,17 @@ def _check_mode(value: Any, minimizer: Minimizers) -> str:
         raise ValueError(f'Unknown fit mode {value!r}; must be one of {MODES}.')
     if value == 'sample' and minimizer.package != 'bumps':
         raise ValueError('Bayesian sampling requires a BUMPS minimizer.')
+    return value
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def check_credible_level(value: Any) -> float:
+    """The credible level, checked to lie strictly between 0 and 1; raises ValueError."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < 1:
+        raise ValueError(f'The credible level must be between 0 and 1, got {value!r}.')
     return value
 
 

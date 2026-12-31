@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import copy
+import dataclasses
 import datetime
 import json
 import logging
@@ -67,6 +68,7 @@ from easyreflectometry.fitting import FitRun
 from easyreflectometry.fitting import FitScopeError
 from easyreflectometry.fitting import MultiFitter
 from easyreflectometry.fitting import PreparedFit
+from easyreflectometry.fitting import SampleRun
 from easyreflectometry.fitting import _free_roots
 from easyreflectometry.inequality_constraints import InequalityEvaluation
 from easyreflectometry.inequality_constraints import InequalitySpec
@@ -195,6 +197,7 @@ class Project:
         self._current_experiment_index = 0
         self._inequality_constraints: List[InequalitySpec] = []
         self._last_fit = None
+        self._last_sample = None
         #: (derived model, the model it was derived from), see :meth:`add_contrast`.
         self._contrasts: List[tuple] = []
         self._links: List[LinkRecord] = []
@@ -720,6 +723,35 @@ class Project:
         """
         return self._last_fit
 
+    def record_sample(self, fitter: MultiFitter) -> SampleRun:
+        """Record the latest sampling run of a fitter from :meth:`prepare_sample`; see :attr:`last_sample`.
+
+        Record it again after an extension, another selection of its draws or
+        another credible level (:attr:`fit_settings`).
+        """
+        inputs = []
+        for dataset, channel in zip(fitter.fit_datasets, fitter.fit_channels):
+            key, experiment = next(
+                (item for item in self._experiments.items() if any(dataset is known for known in datasets_of(item[1]))),
+                (None, dataset),
+            )
+            inputs.append((key, experiment.name, None if channel is None else channel.value))
+        run = fitter.sample_run(self._fit_settings.credible_level)
+        self._last_sample = dataclasses.replace(run, inputs=tuple(inputs))
+        return self._last_sample
+
+    def clear_last_sample(self) -> None:
+        """Forget :attr:`last_sample`."""
+        self._last_sample = None
+
+    @property
+    def last_sample(self) -> Optional[SampleRun]:
+        """The record of the latest sampling run recorded with :meth:`record_sample`, or None.
+
+        Like :attr:`last_fit` it is not saved with the project.
+        """
+        return self._last_sample
+
     # ----- structural parameter paths -----
 
     def _walk_parameters(self):
@@ -1076,6 +1108,8 @@ class Project:
         self._with_experiments = bool(self._experiments)
         if self._last_fit is not None:
             self._last_fit = self._last_fit.remapped(remap)
+        if self._last_sample is not None:
+            self._last_sample = self._last_sample.remapped(remap)
         return remap
 
     def model_index_for_experiment(self, index: int) -> Optional[int]:
@@ -3161,6 +3195,7 @@ class Project:
         report.extend(settings_report)
         self._invalidate_fitter()
         self._last_fit = None  # the previous contents' run, not this project's
+        self._last_sample = None
         if 'experiments' in keys:
             self._experiments = self._from_dict_extract_experiments(project_dict, report)
         else:

@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2024 EasyScience contributors <https://github.com/easyscience>
 # SPDX-License-Identifier: BSD-3-Clause
 
+import dataclasses
 import os
 from importlib.metadata import version
 from unittest.mock import MagicMock
+from unittest.mock import patch
 
 import numpy as np
 import pytest
+from easyscience import Minimizers
 from easyscience import global_object
 from numpy.testing import assert_allclose
 
@@ -524,6 +527,91 @@ class TestSummaryMultipleExperiments:
         assert (tmp_path / 'reflectivity.png').exists()
         assert (tmp_path / 'sld.png').exists()
         assert (tmp_path / 'volume_fraction.png').exists()
+
+
+class TestSummaryBayesian:
+    """The Bayesian section and the credible bands of the reflectivity figure."""
+
+    contrasts = TestSummaryMultipleExperiments.contrasts
+    Q = TestSummaryMultipleExperiments.Q
+
+    @pytest.fixture
+    def sampled(self, contrasts: Project) -> Project:
+        """The first two contrasts sampled together, then extended twice, the second time stopped."""
+        thickness = contrasts.models[0].sample[1].layers[0].thickness
+        for parameter in contrasts.parameters:
+            if parameter.independent:
+                parameter.fixed = True
+        thickness.fixed = False
+        thickness.min, thickness.max = 50, 200
+        contrasts.minimizer = Minimizers.Bumps_simplex
+        contrasts.fit_settings.credible_level = 0.68
+        fitter = contrasts.prepare_sample([contrasts.experiments[0], contrasts.experiments[1]])
+        fitter.mcmc_sample(samples=600, burn=10, seed=12)
+        fitter.mcmc_extend(50, seed=34)
+        fitter.mcmc_extend(100, seed=56, abort_test=lambda: True)
+        contrasts.record_sample(fitter)
+        return contrasts
+
+    def test_no_section_without_a_sampling_run(self, contrasts: Project) -> None:
+        html = Summary(contrasts).compile_html_summary()
+        assert 'Bayesian analysis' not in html and 'bayesian_section' not in html
+
+    def test_bayesian_section(self, sampled: Project) -> None:
+        run = sampled.last_sample
+        html = Summary(sampled).compile_html_summary()
+
+        assert 'Bayesian analysis' in html and '68 % interval' in html
+        assert 'cancelled' in html
+        assert '50 samples requested, 5 generations run, seed 34<' in html
+        assert '100 samples requested, 1 generations run, seed 56, stopped' in html
+        (parameter,) = run.parameters
+        assert f'{parameter["median"]:.5g}' in html
+        assert f'{parameter["lower"]:.5g} to {parameter["upper"]:.5g}' in html
+        assert f'{run.n_draws}<' in html
+        for message in run.diagnostics['messages']:
+            assert message in html
+        name = next(name for name, p in _named_parameters(sampled) if p.unique_name == parameter['unique_name'])
+        assert f'<td>{name}</td>' in Summary(sampled)._bayesian_section()
+
+    def test_missing_values_and_markup_are_safe(self, sampled: Project) -> None:
+        run = sampled.last_sample
+        diagnostics = {**run.diagnostics, 'messages': ['a < b']}
+        diagnostics['parameters'] = [{**diagnostics['parameters'][0], 'rhat': None, 'ess_bulk': None}]
+        sampled._last_sample = dataclasses.replace(
+            run, diagnostics=diagnostics, acceptance_rate=None, parameters=({**run.parameters[0], 'unique_name': '<gone>'},)
+        )
+        html = Summary(sampled)._bayesian_section()
+        assert 'a &lt; b' in html and '&lt;gone&gt;' in html
+        assert html.count('<td>–</td>') == 2
+
+    def test_bands_are_drawn_with_their_series(self, sampled: Project, tmp_path) -> None:
+        # The last fit covers one experiment; the sampling adds the second.
+        sampled.record_fit(sampled.prepare_fit([sampled.experiments[0]]), None, status='failed')
+        summary = Summary(sampled)
+        lower = np.full(len(self.Q), 1e-6)
+        lower[:5] = 0.0  # cannot be shown on a logarithmic axis
+        summary.bands = {(key, None): (self.Q, lower, np.full(len(self.Q), 1e-5)) for key in (0, 1)}
+
+        assert [entry.label for entry in summary._reflectivity_series()] == ['Model data', 'H2O data']
+        figure = summary._fit_experiment_plotly_figure()
+        bands = [trace for trace in figure.data if trace.fill == 'toself']
+        assert len(bands) == 2
+        for offset, band in enumerate(bands):
+            assert len(band.x) == 2 * (len(self.Q) - 5)
+            assert_allclose((min(band.y), max(band.y)), (1e-6 * 10**offset, 1e-5 * 10**offset))
+            assert band.legendgroup == f'series-{offset}'
+
+        filled = []
+        with patch('matplotlib.axes.Axes.fill_between', lambda self, x, low, high, **kwargs: filled.append((x, low, high))):
+            summary.save_fit_experiment_plot(tmp_path / 'figure.png')
+        assert [len(x) for x, _, _ in filled] == [len(self.Q) - 5] * 2
+
+    def test_the_pdf_has_the_section(self, sampled: Project, tmp_path) -> None:
+        sampled.set_path_project_parent(tmp_path)
+        sampled.create()
+        Summary(sampled).save_pdf_summary(tmp_path / 'summary.pdf')
+        assert (tmp_path / 'summary.pdf').stat().st_size > 0
 
 
 class TestSummarySharedParameters:

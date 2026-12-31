@@ -8,6 +8,7 @@ the wrapper logic: data preparation, zero-variance guards, warning emission,
 result-dict construction, and retention of the sampler for chain extension.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
@@ -20,6 +21,7 @@ from easyscience import global_object
 from easyreflectometry.calculators import CalculatorFactory
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.fit_settings import FitSettings
+from easyreflectometry.fit_settings import SamplingSettings
 from easyreflectometry.fitting import MultiFitter
 from easyreflectometry.fitting import _fit_result_reduced_chi
 from easyreflectometry.fitting import _flatten_list
@@ -36,16 +38,14 @@ def clear_global_map():
 
 def _make_fitter() -> MultiFitter:
     model = Model()
+    model.scale.fixed = False
     model.interface = CalculatorFactory()
     return MultiFitter(model)
 
 
 def _make_bumps_fitter() -> MultiFitter:
     """A MultiFitter whose core fitter reports a BUMPS minimizer without running one."""
-    fitter = _make_fitter()
-    fitter.easy_science_multi_fitter = MagicMock()
-    fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
-    return fitter
+    return _use_mock_bumps(_make_fitter())
 
 
 def _make_data(variances: np.ndarray, n: int = 10) -> sc.DataGroup:
@@ -55,18 +55,27 @@ def _make_data(variances: np.ndarray, n: int = 10) -> sc.DataGroup:
     })
 
 
-def _fake_sampling_results():
-    results = MagicMock()
-    results.draws = np.ones((10, 2))
-    results.param_names = ['a', 'b']
-    results.state = object()
-    results.logp = np.zeros(10)
-    return results
+def _fake_sampling_results(param_names=('a', 'b')):
+    """What the core ``Sampler.sample`` returns: here one stored generation of 10 chains."""
+    n_params = len(param_names)
+    state = MagicMock(portion=1.0, thinning=1, total_generations=1)
+    state.chains.return_value = (np.arange(1), np.ones((1, 10, n_params)), np.zeros((1, 10)))
+    state.acceptance_rate.return_value = (np.arange(1), np.array([25.0]))
+    return MagicMock(param_names=list(param_names), state=state)
+
+
+def _use_mock_bumps(fitter):
+    """Give the fitter a core fitter that reports a BUMPS minimizer and two free parameters."""
+    fitter.easy_science_multi_fitter = MagicMock()
+    fitter.easy_science_multi_fitter.minimizer.package = 'bumps'
+    fitter.easy_science_multi_fitter.fit_object.get_free_parameters.return_value = [
+        SimpleNamespace(unique_name=name, value=1.0) for name in ('a', 'b')
+    ]
+    return fitter
 
 
 def _patch_sampler(capture: dict, results=None):
     """Patch ``easyreflectometry.fitting.Sampler`` recording ctor and sample() args."""
-    results = results if results is not None else _fake_sampling_results()
 
     def _ctor(fitter, x, y, weights, **kwargs):
         capture['fitter'] = fitter
@@ -77,7 +86,10 @@ def _patch_sampler(capture: dict, results=None):
 
         def _sample(**sample_kwargs):
             capture.update(sample_kwargs)
-            return results
+            names = [parameter.unique_name for parameter in fitter.fit_object.get_free_parameters()]
+            returned = _fake_sampling_results(names) if results is None else results
+            instance.state = returned.state
+            return returned
 
         instance.sample = MagicMock(side_effect=_sample)
         capture['instance'] = instance
@@ -132,7 +144,7 @@ class TestMCMCSampleGuards:
         with _patch_sampler(capture):
             with pytest.warns(UserWarning, match='Mighell transform to all'):
                 result = fitter.mcmc_sample(data, samples=100, burn=10, thin=2, objective='mighell')
-        assert set(result) == {'draws', 'param_names', 'state', 'logp'}
+        assert set(result) == {'draws', 'param_names', 'state', 'logp', 'posterior', 'seed', 'stopped'}
 
 
 class TestMCMCSampleWarnings:
@@ -174,10 +186,12 @@ class TestMCMCSampleDispatch:
             result = fitter.mcmc_sample(data, samples=100, burn=20, thin=2, population=5)
 
         assert capture['fitter'] is fitter.easy_science_multi_fitter
-        assert result['draws'] is results.draws
+        assert result['draws'].shape == (10, 2)
         assert result['param_names'] == results.param_names
         assert result['state'] is results.state
-        assert result['logp'] is results.logp
+        assert result['logp'].shape == (10,)
+        assert result['posterior'].draws is result['draws']
+        assert result['stopped'] is False
 
     def test_forwards_hyperparameters_to_sampler_sample(self):
         fitter = _make_bumps_fitter()
@@ -190,7 +204,7 @@ class TestMCMCSampleDispatch:
         assert capture['burn'] == 100
         assert capture['thin'] == 5
         assert capture['population'] == 8
-        assert capture['sampler_kwargs'] is None
+        assert capture['sampler_kwargs'] == {'init': 'eps'}
 
     def test_initializer_forwarded_via_sampler_kwargs(self):
         fitter = _make_bumps_fitter()
@@ -202,8 +216,7 @@ class TestMCMCSampleDispatch:
         assert capture['sampler_kwargs'] == {'init': 'lhs'}
 
     def test_sampler_retained_for_chain_extension(self):
-        """The Sampler instance must be kept on ``fitter.sampler`` so the chain
-        can be extended with ``fitter.sampler.extend(...)`` without a new burn-in."""
+        """The Sampler instance must be kept, as it holds the chain ``mcmc_extend`` continues."""
         fitter = _make_bumps_fitter()
         assert fitter.sampler is None
 
@@ -213,6 +226,68 @@ class TestMCMCSampleDispatch:
             fitter.mcmc_sample(data, samples=100, burn=20, thin=2)
 
         assert fitter.sampler is capture['instance']
+
+    def test_hyperparameters_default_to_the_settings(self):
+        fitter = _make_fitter()
+        fitter.settings = FitSettings(minimizer=Minimizers.Bumps)
+        fitter.settings.sampling = SamplingSettings(samples=700, burn=30, thin=3, population=9, initializer='lhs', seed=5)
+        capture = {}
+        with _patch_sampler(capture):
+            result = fitter.mcmc_sample(_make_data(np.ones(10) * 0.01), burn=40)
+        assert [capture[name] for name in ('samples', 'burn', 'thin', 'population')] == [700, 40, 3, 9]
+        assert capture['sampler_kwargs'] == {'init': 'lhs'}
+        assert result['seed'] == 5
+
+    def test_without_settings_the_library_defaults_are_used(self):
+        capture = {}
+        with _patch_sampler(capture):
+            _make_bumps_fitter().mcmc_sample(_make_data(np.ones(10) * 0.01))
+        assert [capture[name] for name in ('samples', 'burn', 'thin', 'population')] == [10000, 2000, 1, 10]
+
+    @pytest.mark.parametrize(
+        'kwargs, message',
+        [
+            ({'samples': 0}, 'samples'),
+            ({'burn': -1}, 'burn'),
+            ({'thin': 0}, 'thin'),
+            ({'population': 2.5}, 'population'),
+            ({'initializer': 'best'}, 'initializer'),
+            ({'seed': 2**31}, 'seed'),
+            ({'population': 3}, 'at least 7 chains; 3 x 2 parameters gives 6'),
+        ],
+    )
+    def test_invalid_hyperparameters_raise(self, kwargs, message):
+        with _patch_sampler({}) as sampler_cls:
+            with pytest.raises(ValueError, match=message):
+                _make_bumps_fitter().mcmc_sample(_make_data(np.ones(10) * 0.01), **kwargs)
+        sampler_cls.from_fitter.assert_not_called()
+
+    def test_seven_chains_are_enough_and_no_free_parameter_is_refused(self):
+        fitter = _make_fitter()
+        fitter.switch_minimizer(Minimizers.Bumps)
+        data = _make_data(np.ones(10) * 0.01)
+        capture = {}
+        with _patch_sampler(capture):
+            fitter.mcmc_sample(data, population=7)
+        assert capture['population'] == 7
+
+        fitter._models[0].scale.fixed = True
+        with _patch_sampler({}):
+            with pytest.raises(ValueError, match='no parameter is free'):
+                fitter.mcmc_sample(data)
+
+    def test_positional_arguments(self):
+        """The order of the arguments that existed before ``seed`` is unchanged."""
+        progress, abort = MagicMock(), MagicMock(return_value=True)
+        capture = {}
+        with _patch_sampler(capture):
+            _make_bumps_fitter().mcmc_sample(
+                _make_data(np.ones(10) * 0.01), 100, 20, 2, 5, 'hybrid', 'lhs', progress, abort, None
+            )
+        assert [capture[name] for name in ('samples', 'burn', 'thin', 'population')] == [100, 20, 2, 5]
+        capture['progress_callback']({'iteration': 1, 'total_steps': 40})
+        progress.assert_called_once_with({'iteration': 1, 'total_steps': 20 + 100 // 10})
+        assert capture['abort_test']() is True
 
 
 class TestMCMCSampleOnExperiments:
@@ -225,6 +300,7 @@ class TestMCMCSampleOnExperiments:
     @staticmethod
     def _fitter_and_datasets():
         model = Model()
+        model.scale.fixed = False
         model.interface = CalculatorFactory()
         q = np.linspace(0.01, 0.3, 10)
         datasets = [

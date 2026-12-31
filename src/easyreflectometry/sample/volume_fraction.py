@@ -142,12 +142,15 @@ class VolumeFractionProfile:
         Component key -> the material it stands for (the first of a merged
         group), e.g. to colour a trace by material. ``None`` for a group made
         by :meth:`grouped`.
+    members : dict
+        Component key -> the ``unique_name`` of every material it holds.
     """
 
     z: np.ndarray
     fractions: dict
     labels: dict
     materials: dict = field(default_factory=dict)
+    members: dict = field(default_factory=dict)
 
     @property
     def components(self) -> list:
@@ -221,9 +224,10 @@ class VolumeFractionProfile:
         fractions: dict = {}
         labels: dict = {}
         materials: dict = {}
-        for group_label, members in groups.items():
+        members: dict = {}
+        for group_label, group_members in groups.items():
             keys = []
-            for member in members:
+            for member in group_members:
                 key = member if member in self.fractions else label_to_key.get(member)
                 if key is None:
                     raise ValueError(
@@ -242,6 +246,7 @@ class VolumeFractionProfile:
             fractions[group_label] = np.sum(np.array([self.fractions[key] for key in keys]), axis=0)
             labels[group_label] = group_label
             materials[group_label] = None
+            members[group_label] = tuple(name for key in keys for name in self.members.get(key, ()))
         for key, values in self.fractions.items():
             if key in used:
                 continue
@@ -254,7 +259,8 @@ class VolumeFractionProfile:
             fractions[key] = values.copy()
             labels[key] = label
             materials[key] = self.materials.get(key)
-        return VolumeFractionProfile(z=self.z.copy(), fractions=fractions, labels=labels, materials=materials)
+            members[key] = self.members.get(key, ())
+        return VolumeFractionProfile(z=self.z.copy(), fractions=fractions, labels=labels, materials=materials, members=members)
 
 
 def volume_fraction_profile(
@@ -311,7 +317,7 @@ def volume_fraction_profile(
     """
     if z is not None and max_delta_z is not None:
         raise ValueError('Give either z or max_delta_z, not both.')
-    slabs, labels, materials = _resolve_slabs(sample, merge_equivalent=merge_equivalent)
+    slabs, labels, materials, members = _resolve_slabs(sample, merge_equivalent=merge_equivalent)
     grid = _default_grid(slabs, max_delta_z) if z is None else _validated_grid(z)
 
     thickness = np.array([slab.thickness for slab in slabs], dtype=float)
@@ -321,7 +327,7 @@ def volume_fraction_profile(
     for key in labels:
         values = np.array([slab.composition.get(key, 0.0) for slab in slabs], dtype=float)
         fractions[key] = _smear(grid, interfaces, sigmas, values)
-    profile = VolumeFractionProfile(z=grid, fractions=fractions, labels=labels, materials=materials)
+    profile = VolumeFractionProfile(z=grid, fractions=fractions, labels=labels, materials=materials, members=members)
     _warn_if_inadmissible(profile)
     return profile
 
@@ -354,6 +360,7 @@ class _ComponentRegistry:
         self._label_counts: dict = {}
         self.labels: dict = {}
         self.materials: dict = {}
+        self.members: dict = {}
 
     def key_for(self, material: 'Material') -> str:
         identity = material.unique_name
@@ -369,6 +376,7 @@ class _ComponentRegistry:
             )
             key = self._key_by_equivalence.setdefault(equivalence, identity)
         self._key_by_identity[identity] = key
+        self.members[key] = (*self.members.get(key, ()), identity)
         if key == identity:
             self.labels[key] = self._unique_label(material.name)
             self.materials[key] = material
@@ -432,7 +440,7 @@ def _gradient_entries(assembly: GradientLayer) -> Iterator:
 
 
 def _resolve_slabs(sample: 'Sample', merge_equivalent: bool = True) -> tuple:
-    """Flatten ``sample`` into ``(slabs, labels, materials)``.
+    """Flatten ``sample`` into ``(slabs, labels, materials, members)``.
 
     The first and last slabs are the superphase and subphase of the *expanded*
     list; their thickness is forced to zero as the calculators do.
@@ -455,7 +463,7 @@ def _resolve_slabs(sample: 'Sample', merge_equivalent: bool = True) -> tuple:
     for index in (0, -1):
         bounding = slabs[index]
         slabs[index] = _Slab(thickness=0.0, roughness=bounding.roughness, composition=bounding.composition, name=bounding.name)
-    return slabs, registry.labels, registry.materials
+    return slabs, registry.labels, registry.materials, registry.members
 
 
 def _check_finite(layer: 'Layer', thickness: float, roughness: float, composition: dict) -> None:

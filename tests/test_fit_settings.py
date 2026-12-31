@@ -15,6 +15,7 @@ from easyscience.fitting.minimizers.utils import FitError
 from easyreflectometry import fit_settings as fit_settings_module
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.fit_settings import FitSettings
+from easyreflectometry.fit_settings import SamplingSettings
 from easyreflectometry.fit_settings import requires_finite_bounds
 from easyreflectometry.model import Model
 from easyreflectometry.project import Project
@@ -168,6 +169,8 @@ class TestSerialization:
             max_evaluations=300,
             objective='legacy_mask',
             engine_options={'LMFit_differential_evolution': {'seed': 3}, 'DFO_leastsq': {'rhobeg': 0.5}},
+            sampling=SamplingSettings(samples=500, burn=0, thin=3, population=4, initializer='lhs', seed=0),
+            credible_level=0.68,
         )
         restored, report = FitSettings.from_dict(settings.to_dict())
         assert restored == settings
@@ -212,12 +215,37 @@ class TestSerialization:
             {'mode': {}},
             {'engine_options': []},
             {'engine_options': {'LMFit_leastsq': []}},
+            {'sampling': []},
+            {'sampling': {'samples': 0}},
+            {'sampling': {'burn': -1}},
+            {'sampling': {'thin': True}},
+            {'sampling': {'population': 2.5}},
+            {'sampling': {'initializer': []}},
+            {'sampling': {'seed': 2**31}},
+            {'credible_level': 95},
         ],
     )
     def test_malformed_content_is_reported_not_raised(self, data):
         settings, report = FitSettings.from_dict(data)
         assert settings == FitSettings()
         assert len(report) == 1
+
+    def test_a_file_without_sampling_settings_loads_the_defaults(self):
+        old = FitSettings(minimizer=Minimizers.LMFit_leastsq).to_dict()
+        del old['sampling'], old['credible_level']
+        settings, report = FitSettings.from_dict(old)
+        assert settings.sampling == SamplingSettings() and settings.credible_level == 0.95
+        assert report == []
+
+    def test_one_invalid_sampling_value_leaves_the_others(self):
+        settings, report = FitSettings.from_dict({'sampling': {'samples': 'many', 'thin': 4, 'from_the_future': 1}})
+        assert settings.sampling == SamplingSettings(thin=4)
+        assert len(report) == 1 and 'samples' in report[0]
+
+    @pytest.mark.parametrize('edit', [{'credible_level': 1.0}, {'sampling': SamplingSettings(seed=-1)}])
+    def test_validate_covers_the_sampling_settings(self, edit):
+        with pytest.raises(ValueError):
+            FitSettings(**edit).validate()
 
     def test_a_trust_region_conflict_drops_rhobeg(self):
         settings, report = FitSettings.from_dict({

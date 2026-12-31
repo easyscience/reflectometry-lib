@@ -27,6 +27,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .number-column {
             width: 14%;
         }
+        .posterior-name-column {
+            width: 34%;
+        }
+        .posterior-interval-column {
+            width: 26%;
+        }
+        .posterior-number-column {
+            width: 10%;
+        }
     </style>
 
     <body>
@@ -58,6 +67,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <table>
             refinement_section
         </table>
+
+        bayesian_section
 
         figures_section
 
@@ -128,6 +139,25 @@ HTML_DATA_COLLECTION_TEMPLATE = """
     <td>resolution_function</td>
 </tr>
 
+"""
+
+HTML_BAYESIAN_TEMPLATE = """
+        <!-- Bayesian analysis -->
+        <h2>Bayesian analysis</h2>
+        <table>
+            run_rows
+        </table>
+        <table>
+            <tr>
+                <th class="posterior-name-column">Parameter</th>
+                <th class="posterior-number-column">Median</th>
+                <th class="posterior-interval-column">interval_header</th>
+                <th class="posterior-number-column">R-hat</th>
+                <th class="posterior-number-column">Bulk ESS</th>
+                <th class="posterior-number-column">Status</th>
+            </tr>
+            parameter_rows
+        </table>
 """
 
 HTML_REFINEMENT_TEMPLATE = """
