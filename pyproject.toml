@@ -37,6 +37,8 @@ dependencies = [
   'asteval',
   'pooch',
   'plotly',
+  # Convergence diagnostics; 1.x needs Python 3.12
+  'arviz>=0.18',
   'h5py',
 ]
 
@@ -75,7 +77,6 @@ dev = [
   'mkdocstrings-python',             # MkDocs: Python docstring support
   'pyyaml',                          # YAML parser
   'spdx-headers',                    # SPDX license header validation
-  'arviz',                           # Bayesian analysis and visualization
   'plotly',                          # Interactive plotting
 ]
 

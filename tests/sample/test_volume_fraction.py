@@ -58,7 +58,7 @@ class TestComposition:
 
     def test_pure_material_layer(self):
         sample = _sample(Layer(Material(2.0, 0.0, 'Si'), 50, 2, name='film'))
-        slabs, labels, _ = _resolve_slabs(sample)
+        slabs, labels, *_ = _resolve_slabs(sample)
         assert [slab.name for slab in slabs] == ['Air', 'film', 'D2O bulk']
         assert _by_label(slabs[1].composition, labels) == {'Si': 1.0}
         assert list(labels.values()) == ['Air', 'Si', 'D2O']
@@ -67,7 +67,7 @@ class TestComposition:
         si = Material(2.07, 0.0, 'Si')
         d2o = Material(6.36, 0.0, 'D2O')
         sample = _sample(Layer(MaterialSolvated(si, d2o, 0.3), 40, 3, name='film'), back=Layer(d2o, 0, 3, name='bulk'))
-        slabs, labels, _ = _resolve_slabs(sample)
+        slabs, labels, *_ = _resolve_slabs(sample)
         composition = _by_label(slabs[1].composition, labels)
         assert composition == pytest.approx({'Si': 0.7, 'D2O': 0.3})
         # the shared D2O object is one component, present in the film and the subphase
@@ -77,7 +77,7 @@ class TestComposition:
         a = Material(1.0, 0.0, 'A')
         b = Material(5.0, 0.0, 'B')
         sample = _sample(Layer(MaterialMixture(a, b, 0.25), 20, 1, name='film'))
-        slabs, labels, _ = _resolve_slabs(sample)
+        slabs, labels, *_ = _resolve_slabs(sample)
         assert _by_label(slabs[1].composition, labels) == pytest.approx({'A': 0.75, 'B': 0.25})
 
     def test_layer_area_per_molecule(self):
@@ -86,7 +86,7 @@ class TestComposition:
         d2o = Material(6.36, 0.0, 'D2O')
         layer = LayerAreaPerMolecule('C10H18NO8P', 10.0, d2o, 0.3, 48.2, 3.0, name='heads')
         sample = _sample(layer, back=Layer(d2o, 0, 3, name='bulk'))
-        slabs, labels, _ = _resolve_slabs(sample)
+        slabs, labels, *_ = _resolve_slabs(sample)
         assert _by_label(slabs[1].composition, labels) == pytest.approx({'C10H18NO8P': 0.7, 'D2O': 0.3})
 
     def test_same_name_different_sld_stay_separate(self):
@@ -94,7 +94,7 @@ class TestComposition:
             Layer(Material(2.0, 0.0, 'poly'), 20, 1, name='a'),
             Layer(Material(4.0, 0.0, 'poly'), 20, 1, name='b'),
         )
-        _, labels, _ = _resolve_slabs(sample)
+        _, labels, *_ = _resolve_slabs(sample)
         assert list(labels.values()) == ['Air', 'poly', 'poly (2)', 'D2O']
 
     def test_equivalent_materials_merge_by_default(self):
@@ -102,9 +102,9 @@ class TestComposition:
             Layer(Material(6.36, 0.0, 'D2O'), 20, 1, name='a'),
             Layer(Material(6.36, 0.0, 'D2O'), 20, 1, name='b'),
         )
-        _, labels, _ = _resolve_slabs(sample)
+        _, labels, *_ = _resolve_slabs(sample)
         assert list(labels.values()) == ['Air', 'D2O']
-        _, labels, _ = _resolve_slabs(sample, merge_equivalent=False)
+        _, labels, *_ = _resolve_slabs(sample, merge_equivalent=False)
         assert list(labels.values()) == ['Air', 'D2O', 'D2O (2)', 'D2O (3)']
 
     def test_bilayer_heads_tails_and_solvents_merge(self):
@@ -121,7 +121,7 @@ class TestComposition:
         d2o = Material(6.36, 0.0, 'D2O')
         front = LayerAreaPerMolecule('C10H18NO8P', 10.0, d2o, 0.3, 48.2, 3.0, name='front')
         back = LayerAreaPerMolecule('C10H18NO8P', 12.0, d2o, 0.3, 48.2, 3.0, name='back')
-        _, labels, _ = _resolve_slabs(_sample(front, back, back=Layer(d2o, 0, 3, name='bulk')))
+        _, labels, *_ = _resolve_slabs(_sample(front, back, back=Layer(d2o, 0, 3, name='bulk')))
         assert list(labels.values()) == ['Air', 'C10H18NO8P', 'D2O', 'C10H18NO8P (2)']
 
     def test_repeating_multilayer_is_expanded(self):
@@ -131,7 +131,7 @@ class TestComposition:
             RepeatingMultilayer(layers, repetitions=3),
             Multilayer([Layer(Material(6.36, 0.0, 'D2O'), 0, 3, name='bulk')]),
         )
-        slabs, _, _ = _resolve_slabs(sample)
+        slabs, _, *_ = _resolve_slabs(sample)
         assert [slab.thickness for slab in slabs] == [0, 10, 20, 10, 20, 10, 20, 0]
         assert [slab.roughness for slab in slabs] == [0, 1, 2, 1, 2, 1, 2, 3]
 
@@ -144,7 +144,7 @@ class TestComposition:
             gradient,
             Multilayer([Layer(Material(6.36, 0.0, 'D2O'), 0, 3, name='bulk')]),
         )
-        slabs, labels, _ = _resolve_slabs(sample)
+        slabs, labels, *_ = _resolve_slabs(sample)
         for index, slab in enumerate(slabs[1:-1]):
             assert _by_label(slab.composition, labels) == pytest.approx({'front': 1 - index / 5, 'back': index / 5})
 
@@ -163,7 +163,7 @@ class TestComposition:
         # Parameters forbid negative roughness, so only the thickness convention is observable here.
         front = Layer(Material(0.0, 0.0, 'Air'), 30, 0, name='Air')
         back = Layer(Material(6.36, 0.0, 'D2O'), 30, 3, name='bulk')
-        slabs, _, _ = _resolve_slabs(_sample(Layer(Material(2.0, 0.0, 'Si'), 50, 2, name='film'), front=front, back=back))
+        slabs, _, *_ = _resolve_slabs(_sample(Layer(Material(2.0, 0.0, 'Si'), 50, 2, name='film'), front=front, back=back))
         assert [slab.thickness for slab in slabs] == [0, 50, 0]
         assert [slab.roughness for slab in slabs] == [0, 2, 3]
 

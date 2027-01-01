@@ -17,6 +17,7 @@ import numpy as np
 from easyscience import Minimizers
 from easyscience.variable import DescriptorNumber
 from easyscience.variable import Parameter
+from matplotlib.colors import to_rgb
 from xhtml2pdf import pisa
 
 from easyreflectometry import Project
@@ -29,6 +30,7 @@ from easyreflectometry.sample import VolumeFractionProfile
 from easyreflectometry.sample import paths
 from easyreflectometry.sample import volume_fraction_profile
 
+from .html_templates import HTML_BAYESIAN_TEMPLATE
 from .html_templates import HTML_DATA_COLLECTION_TEMPLATE
 from .html_templates import HTML_FIGURES_TEMPLATE
 from .html_templates import HTML_INTERACTIVE_FIGURES_TEMPLATE
@@ -61,6 +63,8 @@ def _silence_pdf_converter():
 
 
 _NAME_MAX_LEN = 20
+# Shown for a value that is not available.
+_NO_VALUE = '–'
 # Fixed per-channel colors for polarized experiments, shared with the app so a
 # channel keeps the same color in the GUI and in the report.
 # Color of an ordinary experiment that has no model to take one from.
@@ -77,6 +81,12 @@ _ENGINE_URLS: dict[str, str] = {
     'bumps': 'https://bumps.readthedocs.io',
     'dfo': 'https://github.com/fitbenchmarking/dfo-ls',
 }
+
+
+def _with_alpha(color: str, alpha: float) -> str:
+    """The colour in plotly's rgba notation."""
+    red, green, blue = (round(255 * channel) for channel in to_rgb(color))
+    return f'rgba({red},{green},{blue},{alpha})'
 
 
 def _software_versions(extra: dict[str, str] | None = None) -> str:
@@ -187,10 +197,19 @@ class _ReflectivitySeries:
     calculated: DataSet1D | None
     color: str
     offset: int = 0
+    #: ``(q, lower, upper)`` of the credible band, or None.
+    band: tuple | None = None
 
     @property
     def scale(self) -> float:
         return 10.0**self.offset
+
+    @property
+    def scaled_band(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The band as drawn: scaled, and without the points a logarithmic axis cannot show."""
+        q, lower, upper = (np.asarray(values, dtype=float) for values in self.band)
+        shown = (lower > 0) & (upper > 0)
+        return q[shown], lower[shown] * self.scale, upper[shown] * self.scale
 
     @property
     def legend(self) -> str:
@@ -223,6 +242,10 @@ class Summary:
         """
         self._project = project
         self._software = dict(software or {})
+        #: Credible bands for the reflectivity figure: ``(experiment key, spin
+        #: channel value or None)`` to ``(q, lower, upper)``. The caller sets
+        #: them, as the report does not evaluate the posterior.
+        self.bands: dict = {}
 
     def compile_html_summary(self, figures: bool = False, interactive: bool = True) -> str:
         """Compile html summary.
@@ -249,6 +272,8 @@ class Summary:
         html = html.replace('experiments_section', experiments_section)
 
         html = html.replace('refinement_section', self._refinement_section())
+
+        html = html.replace('bayesian_section', self._bayesian_section())
 
         if figures:
             html = html.replace('figures_section', self._figures_section(interactive=interactive))
@@ -334,6 +359,9 @@ class Summary:
                     zorder=10,
                     label=series.legend,
                 )
+            if series.band is not None:
+                q, lower, upper = series.scaled_band
+                ax.fill_between(q, lower, upper, color=series.color, alpha=0.25, linewidth=0)
 
         ax.set_xlabel('Q (Å⁻¹)')
         ax.set_ylabel('Reflectivity')
@@ -362,23 +390,22 @@ class Summary:
     def _drawn_datasets(self) -> list[tuple[int, PolarizationChannel | None]]:
         """``(experiment key, channel)`` of every measured dataset the reflectivity figure draws.
 
-        The datasets of the last recorded fit, when there is one and they are still
-        loaded, so that the figure describes the fit the report's numbers come from.
+        The datasets of the last recorded fit and then those of the last recorded
+        sampling run, as far as they are still loaded, so that the figure describes
+        the runs the report's numbers come from.
         Otherwise every dataset of every experiment: one per spin channel of a
         polarized experiment, one for an ordinary experiment.
         """
         experiments = self._project.experiments
-        run = self._project.last_fit
-        if run is not None:
-            fitted = []
-            for key, _name, channel in run.inputs:
-                entry = (key, None if channel is None else PolarizationChannel(channel))
-                if entry not in fitted and self._is_loaded(*entry):
-                    fitted.append(entry)
-            if fitted:
-                return fitted
-
         drawn = []
+        for run in (self._project.last_fit, self._project.last_sample):
+            for key, _name, channel in run.inputs if run is not None else ():
+                entry = (key, None if channel is None else PolarizationChannel(channel))
+                if entry not in drawn and self._is_loaded(*entry):
+                    drawn.append(entry)
+        if drawn:
+            return drawn
+
         for key in sorted(experiments):
             channels = self._project.experiment_channels_at_index(key)
             drawn.extend([(key, channel) for channel in channels] if channels else [(key, None)])
@@ -438,6 +465,7 @@ class Summary:
                     calculated=self._calculated_curve(key, channel),
                     color=color,
                     offset=keys.index(key) if shift else 0,
+                    band=self.bands.get((key, None if channel is None else channel.value)),
                 )
             )
         return series
@@ -581,6 +609,67 @@ class Summary:
         html_refinement = html_refinement.replace('num_constriants', f'{num_constraints}')
         return html_refinement
 
+    def _bayesian_section(self) -> str:
+        """The last recorded sampling run: how it was made and the posterior of each parameter; '' without one."""
+        run = self._project.last_sample
+        if run is None:
+            return ''
+        settings = run.settings
+        level = f'{100 * run.credible_level:.6g}'
+        rows = [
+            ('Status', run.status),
+            ('Finished', run.completed_at.replace('T', ' ')),
+            ('Seed', settings['seed']),
+            ('Samples', settings['samples']),
+            ('Burn-in (generations)', settings['burn']),
+            ('Thinning', run.thinning),
+            ('Population', settings['population']),
+            ('Initializer', settings['initializer']),
+            ('Chains', run.n_chains),
+            ('Stored generations', run.stored_generations),
+            ('Discarded generations', f'{run.discard} (automatic)' if run.discard_is_automatic else run.discard),
+            ('Extra thinning', run.view_thin),
+            ('Outlier test', f'{run.outliers}, {run.dropped_chains} chains dropped'),
+            ('Draws used', run.n_draws),
+            ('Acceptance rate', _NO_VALUE if run.acceptance_rate is None else f'{100 * run.acceptance_rate:.1f} %'),
+        ]
+        for number, extension in enumerate(run.extensions, start=1):
+            stopped = ', stopped' if extension['stopped'] else ''
+            rows.append((
+                f'Extension {number}',
+                f'{extension["requested"]} samples requested, {extension["generations"]} generations run, '
+                f'seed {extension["seed"]}{stopped}',
+            ))
+        rows.extend(('Note', message) for message in run.diagnostics['messages'])
+        run_rows = ''.join(
+            f'<tr><td class="label-column">{label}</td><td class="value-column">{escape(str(value))}</td></tr>'
+            for label, value in rows
+        )
+
+        names = {parameter.unique_name: name for name, parameter in _named_parameters(self._project)}
+        parameter_rows = ''.join(
+            '<tr>'
+            + ''.join(
+                f'<td>{cell}</td>'
+                for cell in (
+                    escape(names.get(parameter['unique_name'], parameter['unique_name'])),
+                    f'{parameter["median"]:.5g}',
+                    f'{parameter["lower"]:.5g} to {parameter["upper"]:.5g}',
+                    _NO_VALUE if diagnostics['rhat'] is None else f'{diagnostics["rhat"]:.3f}',
+                    _NO_VALUE if diagnostics['ess_bulk'] is None else f'{diagnostics["ess_bulk"]:.0f}',
+                    diagnostics['status'],
+                )
+            )
+            + '</tr>'
+            for parameter, diagnostics in zip(run.parameters, run.diagnostics['parameters'])
+        )
+        return (
+            HTML_BAYESIAN_TEMPLATE
+            .replace('interval_header', f'{level} % interval')
+            .replace('run_rows', run_rows)
+            .replace('parameter_rows', parameter_rows)
+        )
+
     def _compute_goodness_of_fit(self) -> str:
         """The pooled reduced chi² of the last recorded fit, or 'N/A'."""
         run = self._project.last_fit
@@ -680,7 +769,6 @@ class Summary:
         :func:`~easyreflectometry.plot.plot_volume_fraction`, in the same colours.
         """
         import plotly.graph_objects as go
-        from matplotlib.colors import to_rgba
         from plotly.subplots import make_subplots
 
         profiles = self._volume_fraction_profiles()
@@ -693,14 +781,13 @@ class Summary:
         for row, (name, profile) in enumerate(profiles, start=1):
             for index, (key, values) in enumerate(profile.fractions.items()):
                 color = color_cycle[index % len(color_cycle)]
-                red, green, blue, _ = to_rgba(color)
                 fig.add_trace(
                     go.Scatter(
                         x=np.asarray(profile.z),
                         y=np.asarray(values),
                         mode='lines',
                         fill='tozeroy',
-                        fillcolor=f'rgba({red * 255:.0f}, {green * 255:.0f}, {blue * 255:.0f}, 0.3)',
+                        fillcolor=_with_alpha(color, 0.3),
                         name=profile.labels[key],
                         legendgroup=f'model-{row}',
                         legendgrouptitle_text=name,
@@ -743,6 +830,21 @@ class Summary:
                         name=series.legend,
                         legendgroup=group,
                         line={'color': series.color},
+                    )
+                )
+            if series.band is not None:
+                q, lower, upper = series.scaled_band
+                fig.add_trace(
+                    go.Scatter(
+                        x=np.concatenate([q, q[::-1]]),
+                        y=np.concatenate([upper, lower[::-1]]),
+                        mode='none',
+                        fill='toself',
+                        fillcolor=_with_alpha(series.color, 0.25),
+                        name=f'{series.legend} credible band',
+                        legendgroup=group,
+                        showlegend=False,
+                        hoverinfo='skip',
                     )
                 )
 

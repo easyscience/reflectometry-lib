@@ -8392,6 +8392,7 @@ packages:
 - pypi: ./
   name: easyreflectometry
   requires_dist:
+  - arviz>=0.18
   - asteval
   - bumps
   - easyscience>=3.0.2,<4
@@ -8405,7 +8406,6 @@ packages:
   - scipy
   - svglib<1.6 ; sys_platform == 'darwin' or sys_platform == 'linux'
   - xhtml2pdf
-  - arviz ; extra == 'dev'
   - build ; extra == 'dev'
   - copier ; extra == 'dev'
   - docstripy ; extra == 'dev'

@@ -7,6 +7,8 @@ import copy
 import dataclasses
 import datetime
 import functools
+import logging
+import math
 import warnings
 import weakref
 from dataclasses import dataclass
@@ -29,12 +31,26 @@ from easyreflectometry._bumps_constraints import applied as _constraints_applied
 from easyreflectometry._bumps_constraints import install as _install_bumps_shim
 from easyreflectometry._bumps_constraints import is_applied as _constraints_active
 from easyreflectometry._bumps_newton import applied as _scaled_newton_applied
+from easyreflectometry._bumps_outliers import applied as _thinned_outliers_applied
+from easyreflectometry.analysis.bayesian import PosteriorResults
+from easyreflectometry.analysis.bayesian import PredictiveSamples
+from easyreflectometry.analysis.bayesian import _tail_percentiles
+from easyreflectometry.analysis.bayesian import predictive_curves
+from easyreflectometry.analysis.bayesian import values_restored
+from easyreflectometry.analysis.chain import ChainSelection
+from easyreflectometry.analysis.chain import select_chain
+from easyreflectometry.analysis.chain import stored_generations
+from easyreflectometry.analysis.diagnostics import diagnose
 from easyreflectometry.data import DataSet1D
 from easyreflectometry.data import PolarizedDataSet
 from easyreflectometry.fit_settings import FitSettings
+from easyreflectometry.fit_settings import SamplingSettings
+from easyreflectometry.fit_settings import check_integer
+from easyreflectometry.fit_settings import check_seed
 from easyreflectometry.fit_settings import normalize_objective as _validate_objective
 from easyreflectometry.fit_settings import requires_finite_bounds
 from easyreflectometry.model import Model
+from easyreflectometry.model import PercentageFwhm
 from easyreflectometry.model import Pointwise
 from easyreflectometry.model import ResolutionFunction
 
@@ -44,6 +60,12 @@ _EPS = 1e-30
 #: free parameter that sits on one of its bounds; see
 #: :meth:`MultiFitter._move_bound_starts_inside`.
 LEASTSQ_BOUND_OFFSET = 1e-4
+
+#: DREAM moves a chain by the difference of up to three pairs of other chains;
+#: with fewer than 7 chains BUMPS fails.
+MIN_CHAINS = 7
+
+logger = logging.getLogger(__name__)
 
 
 class _ConstrainedEasyScienceMultiFitter(EasyScienceMultiFitter):
@@ -317,13 +339,12 @@ def _classical_metrics_for(original: dict, model_curve: np.ndarray, result: FitR
     }
 
 
-def _free_roots(models: list) -> list[Parameter]:
-    """Free parameters that parameters of `models` follow, directly or through other
-    dependencies, but that no model in `models` owns: a tie to a model left out of
-    the fit. Leaving them out of the fit would hold them fixed."""
+def _followed_parameters(models: list) -> list[Parameter]:
+    """The parameters that those of `models` follow, directly or through other
+    dependencies, but that no model in `models` owns."""
     owned = {id(parameter) for model in models for parameter in model.get_all_parameters()}
     pending = [parameter for model in models for parameter in model.get_all_parameters() if not parameter.independent]
-    roots, seen = {}, set()
+    followed, seen = {}, set()
     while pending:
         parameter = pending.pop()
         if id(parameter) in seen:
@@ -334,10 +355,73 @@ def _free_roots(models: list) -> list[Parameter]:
                 continue
             if not leader.independent:
                 pending.append(leader)
-            elif not leader.fixed and id(leader) not in owned:
-                # A fixed root is held fixed on purpose; only a free one would be held by the tie.
-                roots[id(leader)] = leader
-    return list(roots.values())
+            if id(leader) not in owned:
+                followed[id(leader)] = leader
+    return list(followed.values())
+
+
+def _free_roots(models: list) -> list[Parameter]:
+    """Free parameters that parameters of `models` follow but that no model in
+    `models` owns: a tie to a model left out of the fit. Leaving them out of the
+    fit would hold them fixed; a root that is fixed is so on purpose."""
+    return [parameter for parameter in _followed_parameters(models) if parameter.independent and not parameter.fixed]
+
+
+@functools.lru_cache(maxsize=1)
+def _numba_seeder() -> Callable[[int], None] | None:
+    """A function seeding numba's own random generator, or None without numba.
+
+    Built on first use, so that importing the library does not import numba.
+    """
+    try:
+        from numba import njit
+    except ImportError:
+        return None
+
+    @njit
+    def seed_numba(seed):
+        np.random.seed(seed)
+
+    return seed_numba
+
+
+@contextlib.contextmanager
+def _seeded(seed: int):
+    """Seed the generators DREAM draws from; NumPy's global state is put back afterwards.
+
+    BUMPS uses NumPy's global generator and, in its compiled functions,
+    numba's. The latter is separate for each thread, so this must be entered in
+    the thread that samples.
+    """
+    state = np.random.get_state()
+    try:
+        np.random.seed(seed)
+        seed_numba = _numba_seeder()
+        if seed_numba is not None:
+            seed_numba(seed)
+        yield
+    finally:
+        np.random.set_state(state)
+
+
+def _new_seed() -> int:
+    return int(np.random.SeedSequence().generate_state(1)[0] >> 1)
+
+
+def _trim(state: Any) -> None:
+    """Determine the equilibrium of a chain that ended before its buffer was full, from its draws only.
+
+    BUMPS sizes the test by the buffer, so its result would depend on how
+    many samples were asked for, not only on those that were drawn.
+    """
+    held = state.generation
+    if held >= state.Ngen:
+        return
+    history = copy.copy(state)
+    history._gen_draws, history._gen_logp = state._gen_draws[:held], state._gen_logp[:held]
+    history._good_chains = slice(None)
+    state.portion = history.trim_portion() if held > 1 else 0.5
+    state.mark_outliers()
 
 
 class FitScopeError(ValueError):
@@ -491,6 +575,11 @@ def _ratio(numerator: float, denominator: float) -> float | None:
     return numerator / denominator if denominator > 0 else None
 
 
+def _remapped_inputs(inputs: tuple, keys: dict[int, int]) -> tuple:
+    """The ``(key, name, channel)`` entries of a run record after experiments were re-keyed."""
+    return tuple((None if key is None else keys.get(key), name, channel) for key, name, channel in inputs)
+
+
 @dataclass(frozen=True)
 class FitRun:
     """The record of one completed (or failed, or cancelled) fit, kept by the project.
@@ -572,8 +661,73 @@ class FitRun:
 
     def remapped(self, keys: dict[int, int]) -> 'FitRun':
         """This record after experiments were re-keyed (old key -> new key; a removed one -> None)."""
-        inputs = tuple((None if key is None else keys.get(key), name, channel) for key, name, channel in self.inputs)
-        return dataclasses.replace(self, inputs=inputs)
+        return dataclasses.replace(self, inputs=_remapped_inputs(self.inputs, keys))
+
+
+@dataclass(frozen=True)
+class SampleRun:
+    """The record of a Bayesian sampling run and its extensions, as currently viewed.
+
+    Built by :meth:`MultiFitter.sample_run` and kept by the project as
+    :attr:`Project.last_sample`. Like :class:`FitRun` it is history: read it,
+    do not write to it.
+    """
+
+    #: ``'completed'``, or ``'cancelled'`` when the latest run or extension was stopped.
+    status: str
+    completed_at: str
+    #: ``(experiment key, experiment name, channel)`` per dataset, as :attr:`FitRun.inputs`.
+    inputs: tuple
+    #: The :class:`~easyreflectometry.fit_settings.SamplingSettings` of the run, with the seed it used.
+    settings: dict
+    #: ``{'requested', 'generations', 'seed', 'stopped'}`` per extension.
+    extensions: tuple
+    #: Over the run and its extensions, burn-in included.
+    generations_run: int
+    n_parameters: int
+    #: Before the outlier test.
+    n_chains: int
+    stored_generations: int
+    thinning: int
+    discard: int
+    discard_is_automatic: bool
+    burn_detected: bool
+    view_thin: int
+    outliers: str
+    dropped_chains: int
+    n_draws: int
+    acceptance_rate: float | None
+    credible_level: float
+    #: ``{'unique_name', 'median', 'mean', 'sd', 'lower', 'upper'}`` per parameter.
+    parameters: tuple
+    #: :meth:`SamplingDiagnostics.to_dict() <easyreflectometry.analysis.diagnostics.SamplingDiagnostics.to_dict>`.
+    diagnostics: dict
+
+    def remapped(self, keys: dict[int, int]) -> 'SampleRun':
+        """This record after experiments were re-keyed (old key -> new key; a removed one -> None)."""
+        return dataclasses.replace(self, inputs=_remapped_inputs(self.inputs, keys))
+
+
+@dataclass
+class _Chain:
+    """What a fitter keeps of its latest sampling run, besides the core ``Sampler``."""
+
+    inputs: list[_FitInput]
+    parameters: list[Parameter]
+    param_names: list[str]
+    settings: SamplingSettings
+    snapshot: list
+    generations_run: int = 0
+    #: Generations of burn-in, fewer than asked for when the run was stopped in it.
+    burn_in: int = 0
+    extensions: list[dict] = field(default_factory=list)
+    stopped: bool = False
+    completed_at: str = ''
+    selection: ChainSelection = ChainSelection()
+
+    @property
+    def models(self) -> list[Model]:
+        return list({id(item.model): item.model for item in self.inputs}.values())
 
 
 class MultiFitter:
@@ -601,6 +755,7 @@ class MultiFitter:
         self._classical_fit_metrics: list[dict] | None = None
         self._objective = _validate_objective(objective)
         self._sampler: Sampler | None = None
+        self._chain: _Chain | None = None
         # Set by `for_experiments`: the datasets the fit functions correspond
         # to, and the spin channel each one is evaluated on (None = unpolarized).
         self.fit_datasets: list[DataSet1D] = []
@@ -1279,20 +1434,28 @@ class MultiFitter:
     def mcmc_sample(
         self,
         data: sc.DataGroup | None = None,
-        samples: int = 10000,
-        burn: int = 2000,
-        thin: int = 10,
+        samples: int | None = None,
+        burn: int | None = None,
+        thin: int | None = None,
         population: int | None = None,
         objective: str | None = None,
         initializer: str | None = None,
         progress_callback: Callable[..., Any] | None = None,
         abort_test: Callable[[], bool] | None = None,
         constraints_factory: Callable | None = None,
+        *,
+        seed: int | None = None,
     ) -> dict:
         """Run Bayesian MCMC sampling on reflectometry data using the DREAM sampler.
 
         Requires that the minimizer is a BUMPS instance (i.e. the minimizer was
         switched to ``Minimizers.Bumps``).
+
+        ``samples``, ``burn``, ``thin``, ``population``, ``initializer`` and
+        ``seed`` default to the fitter's settings
+        (:attr:`FitSettings.sampling <easyreflectometry.fit_settings.FitSettings.sampling>`),
+        or to those of a new
+        :class:`~easyreflectometry.fit_settings.SamplingSettings` when it has none.
 
         :param data: DataGroup with reflectivity data. May be left out for a
             fitter built with :meth:`for_experiments`: the sampler then runs
@@ -1301,37 +1464,49 @@ class MultiFitter:
             :meth:`prepare` fits them. With a ``DataGroup`` and such a fitter,
             curve *k* must be dataset *k*; its arrays are sampled with that
             dataset's model, channel and resolution.
-        :param samples: Number of retained DREAM samples requested from BUMPS.
-        :param burn: Burn-in steps.
-        :param thin: Thinning interval.
-        :param population: BUMPS DREAM population count for advanced users.
+        :param samples: Draws to run over all chains, before thinning. BUMPS
+            advances in blocks of 10 generations, so it may run a few more.
+        :param burn: Burn-in generations, run and discarded first. More is
+            discarded when BUMPS finds that equilibrium was reached only later.
+        :param thin: Store every ``thin``-th generation only.
+        :param population: Chains per free parameter. DREAM needs at least
+            :data:`MIN_CHAINS` chains in all.
         :param objective: Zero-variance handling strategy.
         :param initializer: DREAM population initializer. One of ``'eps'``,
-            ``'cov'``, ``'lhs'``, or ``'random'``. By default, None (BUMPS
-            uses ``'eps'``).
+            ``'cov'``, ``'lhs'``, or ``'random'``.
         :param progress_callback: Optional callback for progress updates during
-            sampling.  Forwarded to the core MultiFitter.
+            sampling.
         :param abort_test: Optional callable returning ``True`` to abort sampling.
+            A stopped run returns the draws so far; one stopped during
+            burn-in has burn-in draws only, and :meth:`sample_run` says so.
         :param constraints_factory: Inequality constraints to enforce (see
             :mod:`easyreflectometry.inequality_constraints`); the posterior is
             penalised in the infeasible region. Defaults to what
             :attr:`constraints_factory_provider` returns.
-        :return: Dictionary with keys ``'draws'``, ``'param_names'``, ``'state'``,
-            and ``'logp'``.
+        :param seed: Random seed. The same seed, settings and starting values
+            give the same draws, unless another thread draws from
+            ``numpy.random`` during the run.
+        :return: Dictionary with keys ``'draws'``, ``'param_names'``, ``'state'``
+            and ``'logp'``, ``'posterior'`` (the same draws as
+            :class:`~easyreflectometry.analysis.bayesian.PosteriorResults`),
+            ``'seed'`` (the seed used) and ``'stopped'``.
         :raises RuntimeError: If the current minimizer is not a BUMPS instance.
         :raises ValueError: Without ``data`` on a fitter not built with
-            :meth:`for_experiments`, or with a ``DataGroup`` whose curve count
-            differs from the fitter's datasets.
+            :meth:`for_experiments`, with a ``DataGroup`` whose curve count
+            differs from the fitter's datasets, for an invalid setting, when
+            there are too few chains or no free parameter, or when the
+            thinning would store nothing after the burn-in.
 
         The sampler reads none of the generic settings (tolerance, budget):
         only the minimizer, which must be a BUMPS one.
 
-        The underlying :class:`~easyscience.fitting.Sampler` is retained on
-        :attr:`sampler`, so the chain can be continued without re-running the
-        burn-in::
+        The parameters have the values they started with again when this
+        returns or raises. The chain is kept: continue it with
+        :meth:`mcmc_extend` and choose which of its draws to use with
+        :meth:`select_posterior`::
 
-            fitter.mcmc_sample(data, samples=2000, burn=500, thin=10)
-            extended = fitter.sampler.extend(additional_samples=8000, thin=10)
+            fitter.mcmc_sample(data, samples=2000, burn=500)
+            longer = fitter.mcmc_extend(8000)
         """
         # Checked before preparing, so a wrong engine is reported before any data warnings.
         minimizer = self.settings.minimizer if self.settings is not None else self.easy_science_multi_fitter.minimizer
@@ -1341,6 +1516,19 @@ class MultiFitter:
                 '``project.minimizer = Minimizers.Bumps_simplex`` or '
                 '``fitter.switch_minimizer(Minimizers.Bumps_simplex)``.'
             )
+        given = {
+            'samples': samples,
+            'burn': burn,
+            'thin': thin,
+            'population': population,
+            'initializer': initializer,
+            'seed': seed,
+        }
+        settings = self.settings.sampling if self.settings is not None else SamplingSettings()
+        settings = dataclasses.replace(settings, **{name: value for name, value in given.items() if value is not None})
+        settings.validate()
+        if settings.seed is None:
+            settings.seed = _new_seed()
         obj = self._resolve_objective(objective, self.settings)
         if data is None:
             if not self.fit_datasets:
@@ -1348,6 +1536,11 @@ class MultiFitter:
             inputs = self._experiment_inputs()
         else:
             _, inputs = self._datagroup_inputs(data)
+        # Copies: the chain and its bands belong to the data as they are now.
+        inputs = [
+            dataclasses.replace(item, x=np.array(item.x), y=np.array(item.y), variances=np.array(item.variances))
+            for item in inputs
+        ]
         for item in inputs:
             if obj != 'mighell' and np.all(np.asarray(item.variances) <= 0.0):
                 raise ValueError(
@@ -1367,16 +1560,43 @@ class MultiFitter:
         )
         core_fitter = prepared.core_fitter
 
-        # Delegate the actual BUMPS/DREAM sampling to the core ``Sampler``,
-        # which handles the multi-dataset reshaping internally.
-        sampler_kwargs = {}
-        if initializer is not None:
-            sampler_kwargs['init'] = initializer
+        parameters = list({id(parameter): parameter for parameter in core_fitter.fit_object.get_free_parameters()}.values())
+        if not parameters:
+            raise ValueError('Nothing to sample: no parameter is free.')
+        n_chains = settings.population * len(parameters)
+        if n_chains < MIN_CHAINS:
+            raise ValueError(
+                f'DREAM needs at least {MIN_CHAINS} chains; {settings.population} x {len(parameters)} parameters '
+                f'gives {n_chains}. Increase Population.'
+            )
+        # Core divides by the population instead of the number of chains.
+        total_steps = settings.burn + math.ceil(settings.samples / n_chains)
+        last_stored = stored_generations(1, total_steps, settings.thin)[0]
+        if settings.thin > 1 and last_stored <= max(settings.burn, 1):
+            raise ValueError(
+                f'With a thinning of {settings.thin}, none of the {total_steps - settings.burn} generations after '
+                'the burn-in would be stored. Reduce Thinning or increase Samples.'
+            )
+
+        def report(payload: dict) -> None:
+            progress_callback({**payload, 'total_steps': total_steps})
+
+        stopped = False
+
+        def stop() -> bool:
+            nonlocal stopped
+            stopped = stopped or (abort_test is not None and bool(abort_test()))
+            return stopped
 
         # Resolved once and passed on as the explicit factory, so building it
         # (which resolves every constraint's parameter paths) happens once.
         factory = self._resolve_constraints_factory(constraints_factory)
-        with self._constraints(factory, fitter=core_fitter):
+        with (
+            self._constraints(factory, fitter=core_fitter),
+            values_restored(parameters),
+            _thinned_outliers_applied(),
+            _seeded(settings.seed),
+        ):
             # The factory is current only while the problem is being built, so
             # `_keep_constraints_on_extend` covers a later continuation.
             # Samples the raw per-dataset `fit_functions`, not the constraint-aware
@@ -1384,31 +1604,364 @@ class MultiFitter:
             # constraints from the patched `FitDriver` instead.
             sampler = Sampler.from_fitter(core_fitter, prepared.x, prepared.y, prepared.weights)
             self._keep_constraints_on_extend(sampler, factory)
-            # Retained so the chain can be continued afterwards via ``self.sampler.extend()``.
-            self._sampler = sampler
             results = sampler.sample(
-                samples=samples,
-                burn=burn,
-                thin=thin,
-                population=population,
-                sampler_kwargs=sampler_kwargs or None,
-                progress_callback=progress_callback,
-                abort_test=abort_test,
+                samples=settings.samples,
+                burn=settings.burn,
+                thin=settings.thin,
+                population=settings.population,
+                sampler_kwargs={'init': settings.initializer},
+                progress_callback=report if progress_callback is not None else None,
+                abort_test=stop,
             )
+        self._sampler = sampler
+        by_name = {parameter.unique_name: parameter for parameter in parameters}
+        self._chain = _Chain(
+            inputs=inputs,
+            parameters=[by_name[name] for name in results.param_names],
+            param_names=list(results.param_names),
+            settings=settings,
+            snapshot=[],
+            generations_run=results.state.total_generations,
+            burn_in=min(settings.burn, results.state.total_generations),
+        )
+        self._chain.snapshot = self._chain_snapshot()
+        return self._finish_chain(settings.seed, stopped)
+
+    def _finish_chain(self, seed: int, stopped: bool) -> dict:
+        """What :meth:`mcmc_sample` and :meth:`mcmc_extend` return."""
+        self._chain.stopped = stopped
+        self._chain.completed_at = datetime.datetime.now().isoformat(timespec='seconds')
+        with _seeded(seed):
+            _trim(self._sampler.state)
+        posterior = self.select_posterior()
         return {
-            'draws': results.draws,
-            'param_names': results.param_names,
-            'state': results.state,
-            'logp': results.logp,
+            'draws': posterior.draws,
+            'param_names': posterior.param_names,
+            'state': posterior.sampler_state,
+            'logp': posterior.logp,
+            'posterior': posterior,
+            'seed': seed,
+            'stopped': stopped,
         }
+
+    def mcmc_extend(
+        self,
+        additional_samples: int,
+        *,
+        seed: int | None = None,
+        progress_callback: Callable[..., Any] | None = None,
+        abort_test: Callable[[], bool] | None = None,
+    ) -> dict:
+        """Continue the chain of the latest :meth:`mcmc_sample`, without a new burn-in.
+
+        Runs ``ceil(additional_samples / number of chains)`` generations with
+        the thinning of the chain, and keeps every stored draw. The current
+        selection (:meth:`select_posterior`) stays in use; an automatic
+        discard is determined again. The parameters keep their values.
+
+        :param additional_samples: Draws to add over all chains, before thinning.
+        :param seed: Random seed. Without one a new seed is drawn, whatever the
+            settings say.
+        :param progress_callback: Optional callback for progress updates, counting
+            the generations of this extension.
+        :param abort_test: Optional callable returning ``True`` to stop. The draws
+            made until then are kept.
+        :return: As :meth:`mcmc_sample`.
+        :raises ValueError: If the chain cannot be continued
+            (:meth:`extend_blocker`), or ``additional_samples`` or ``seed``
+            is invalid.
+        """
+        blocker = self.extend_blocker()
+        if blocker:
+            raise ValueError(blocker)
+        check_integer('additional_samples', additional_samples, 1)
+        if seed is None:
+            seed = _new_seed()
+        check_seed(seed)
+        chain, state = self._chain, self._sampler.state
+        thin = int(state.thinning)
+        held = min(state.generation, state.Ngen)
+        n_steps = math.ceil(additional_samples / state.Npop)
+        done = 0
+        stopped = False
+
+        def report(payload: dict) -> None:
+            nonlocal done
+            done += 1
+            if progress_callback is not None:
+                progress_callback({**payload, 'iteration': done, 'total_steps': n_steps})
+
+        def stop() -> bool:
+            nonlocal stopped
+            if done >= n_steps:
+                return True
+            stopped = stopped or (abort_test is not None and bool(abort_test()))
+            return stopped
+
+        # BUMPS checks its target only every 10 generations and overwrites the
+        # oldest draws when its buffer is full. So the run is ended here, after
+        # exactly `n_steps`, and the buffer gets room for one more stored
+        # generation than those need; that room is never used up.
+        with values_restored(chain.parameters), _thinned_outliers_applied(), _seeded(seed):
+            results = self._sampler.extend(
+                total_samples=(held + n_steps + thin) * state.Npop,
+                thin=thin,
+                progress_callback=report,
+                abort_test=stop,
+            )
+        generations = int(results.state.generation) - held
+        chain.generations_run += generations
+        chain.extensions.append({
+            'requested': additional_samples,
+            'generations': generations,
+            'seed': seed,
+            'stopped': stopped,
+        })
+        return self._finish_chain(seed, stopped)
+
+    def _require_chain(self) -> _Chain:
+        if self._chain is None:
+            raise RuntimeError('No chain yet: run mcmc_sample() first.')
+        return self._chain
+
+    def _only_burn_in(self) -> bool:
+        """Whether every stored draw is from the burn-in: the run was stopped during it."""
+        chain, state = self._chain, self._sampler.state
+        return stored_generations(1, chain.generations_run, int(state.thinning))[0] <= chain.burn_in
+
+    def _select(self, selection: ChainSelection) -> PosteriorResults:
+        chain, state = self._require_chain(), self._sampler.state
+        n_stored = len(state.chains()[1])
+        generations = stored_generations(n_stored, chain.generations_run, int(state.thinning))
+        auto_discard = int((1 - state.portion) * n_stored)
+        if not self._only_burn_in():
+            auto_discard = max(auto_discard, int(np.sum(generations <= chain.burn_in)))
+        posterior = select_chain(
+            state,
+            chain.param_names,
+            generations,
+            selection,
+            auto_discard,
+        )
+        posterior.auto_discard = auto_discard
+        # BUMPS keeps exactly half when it finds no burn point; a burn point lies in the first half.
+        posterior.burn_detected = state.portion != 0.5
+        return posterior
+
+    def select_posterior(self, selection: ChainSelection | None = None) -> PosteriorResults:
+        """The posterior made of the selected draws of the stored chain; nothing is sampled.
+
+        The selection becomes the current one, also for later extensions.
+
+        :param selection: The draws to use. By default, the current selection,
+            which after a new run is ``ChainSelection()``.
+        :raises RuntimeError: If nothing was sampled yet.
+        :raises ValueError: If the selection is invalid; the current one stays.
+        """
+        chain = self._require_chain()
+        selection = chain.selection if selection is None else selection
+        posterior = self._select(selection)
+        chain.selection = selection
+        return posterior
+
+    def stored_chain(self) -> PosteriorResults:
+        """Every stored generation of every chain; the current selection does not change.
+
+        :raises RuntimeError: If nothing was sampled yet.
+        """
+        return self._select(ChainSelection(discard=0, outliers='none'))
+
+    def sampled_parameters(self) -> list[Parameter]:
+        """The sampled parameters, in the order of the columns of the draws.
+
+        :raises RuntimeError: If nothing was sampled yet.
+        """
+        return list(self._require_chain().parameters)
+
+    def sampled_models(self) -> list[Model]:
+        """The models that were sampled, also when a dataset has another model by now.
+
+        :raises RuntimeError: If nothing was sampled yet.
+        """
+        return self._require_chain().models
+
+    def _chain_snapshot(self) -> list[tuple[str, dict]]:
+        """What must stay the same for the chain to be continued: ``(what to say, state)`` per aspect."""
+        chain = self._chain
+        models = chain.models
+        sampled = {id(parameter) for parameter in chain.parameters}
+        owned = [parameter for model in models for parameter in model.get_all_parameters()]
+        followed = _followed_parameters(models)
+        everything = {id(parameter): parameter for parameter in [*owned, *followed]}.values()
+
+        datasets = self.fit_datasets or chain.inputs
+        bindings = [dataset.model for dataset in datasets] + [model.resolution_function for model in models]
+        widths = []
+        for dataset, item in zip(datasets, chain.inputs):
+            own = dataset.resolution_function
+            bindings.append(own)
+            resolution = item.model.resolution_function if own is None else own
+            # A model's percentage is one of its parameters, compared as such below.
+            if not (isinstance(resolution, PercentageFwhm) and any(resolution is m.resolution_function for m in models)):
+                widths.append(np.asarray(resolution.smearing(item.x)).tobytes())
+        data = [np.asarray(values).tobytes() for dataset in self.fit_datasets for values in (dataset.x, dataset.y, dataset.ye)]
+
+        return [
+            ("A dataset's model or resolution changed", {'bindings': _SameObjects(bindings), 'widths': widths}),
+            ("A dataset's data changed", {'data': data}),
+            ('The calculation engine changed', {'engines': [model.interface.current_interface_name for model in models]}),
+            (
+                'The free parameters changed',
+                {'free': {p.unique_name for p in everything if p.independent and not p.fixed}},
+            ),
+            (
+                'The model structure or a constraint changed',
+                {'structure': [(p.unique_name, p.independent, _dependency(p)) for p in everything]},
+            ),
+            (
+                '',  # names the parameters instead
+                {p.unique_name: (p.min, p.max) if id(p) in sampled else (p.value,) for p in everything if p.independent},
+            ),
+        ]
+
+    def extend_blocker(self) -> str:
+        """Why the chain cannot be continued, in one sentence; ``''`` when it can.
+
+        It can when what was sampled is still what the models describe: the
+        same data, models, resolutions, calculation engine, constraints,
+        free parameters and their bounds, and the same values of all others.
+        The values of the sampled parameters may change. Inequality
+        constraints are not compared: an extension enforces those of the run.
+        """
+        if self._chain is None:
+            return 'No chain to extend.'
+        for (what, before), (_, now) in zip(self._chain.snapshot, self._chain_snapshot()):
+            if before == now:
+                continue
+            if not what:
+                changed = [name for name in now if before.get(name) != now[name]]
+                labels = {p.unique_name: p.display_name for m in self._chain.models for p in m.get_all_parameters()}
+                labels.update({p.unique_name: p.display_name for p in _followed_parameters(self._chain.models)})
+                what = ', '.join(labels[name] for name in changed[:3])
+                if len(changed) > 3:
+                    what += f' and {len(changed) - 3} more'
+                what += ' changed'
+            return f'{what} since the chain was sampled.'
+        return ''
+
+    def predictive_reflectivity(self, *, n_draws: int = 200, seed: int = 0) -> list[PredictiveSamples | None]:
+        """The curve of each entry of :attr:`fit_datasets` over the current posterior.
+
+        Each dataset is evaluated at its own q values, with its spin channel and
+        resolution, as the sampler compared it. Everything that was not
+        sampled is used as it is now; :meth:`extend_blocker` tells whether it
+        changed since. See
+        :func:`~easyreflectometry.analysis.bayesian.predictive_curves` for the
+        arguments and for the restriction on threads.
+
+        :return: One entry per dataset; None for a dataset that cannot be
+            evaluated (the reason is logged).
+        :raises RuntimeError: If nothing was sampled yet, or the fitter was not
+            built with :meth:`for_experiments`.
+        """
+        chain = self._require_chain()
+        if not self.fit_datasets:
+            raise RuntimeError('Bands per dataset need a fitter built with MultiFitter.for_experiments.')
+        failed = set()
+
+        def evaluator(index: int, item: _FitInput) -> Callable[[], np.ndarray | None]:
+            func = self._bind(item, item.resolution_function)
+
+            def evaluate():
+                if index in failed:
+                    return None
+                try:
+                    return np.asarray(func(item.x))
+                except Exception:
+                    failed.add(index)
+                    logger.exception('No posterior band for %s', item.label)
+                    return None
+
+            return evaluate
+
+        curves = predictive_curves(
+            self.select_posterior().draws,
+            chain.parameters,
+            [evaluator(index, item) for index, item in enumerate(chain.inputs)],
+            n_draws=n_draws,
+            seed=seed,
+        )
+        return [
+            None if index in failed else PredictiveSamples(x=item.x.copy(), samples=np.array(samples))
+            for index, (item, samples) in enumerate(zip(chain.inputs, curves))
+        ]
+
+    def sample_run(self, credible_level: float = 0.95) -> SampleRun:
+        """The record of the latest sampling run with the current selection of draws.
+
+        :param credible_level: Probability inside the equal-tailed intervals.
+        :raises RuntimeError: If nothing was sampled yet.
+        """
+        chain, state = self._require_chain(), self._sampler.state
+        posterior = self.select_posterior()
+        selection = posterior.selection
+        automatic = chain.selection.discard is None
+        lower, upper = np.percentile(posterior.draws, _tail_percentiles(credible_level), axis=0)
+        parameters = tuple(
+            {
+                'unique_name': name,
+                'median': float(np.median(column)),
+                'mean': float(np.mean(column)),
+                'sd': float(np.std(column)),
+                'lower': float(lower[i]),
+                'upper': float(upper[i]),
+            }
+            for i, (name, column) in enumerate(zip(chain.param_names, posterior.draws.T))
+        )
+        diagnostics = diagnose(
+            posterior.chains,
+            chain.param_names,
+            generation_step=int(state.thinning) * selection.thin,
+            burn_detected=posterior.burn_detected if automatic else None,
+        )
+        if self._only_burn_in():
+            message = 'The run was stopped during burn-in, so all its draws are from the burn-in.'
+            diagnostics = dataclasses.replace(diagnostics, messages=(message, *diagnostics.messages))
+        return SampleRun(
+            status='cancelled' if chain.stopped else 'completed',
+            completed_at=chain.completed_at,
+            inputs=tuple(
+                (None, f'dataset {i}', None if item.channel is None else item.channel.value)
+                for i, item in enumerate(chain.inputs)
+            ),
+            settings=chain.settings.to_dict(),
+            extensions=tuple(dict(extension) for extension in chain.extensions),
+            generations_run=chain.generations_run,
+            n_parameters=len(chain.param_names),
+            n_chains=int(state.Npop),
+            stored_generations=len(state.chains()[1]),
+            thinning=int(state.thinning),
+            discard=selection.discard,
+            discard_is_automatic=automatic,
+            burn_detected=posterior.burn_detected,
+            view_thin=selection.thin,
+            outliers=selection.outliers,
+            dropped_chains=len(posterior.dropped_chains),
+            n_draws=len(posterior.draws),
+            acceptance_rate=posterior.acceptance_rate,
+            credible_level=credible_level,
+            parameters=parameters,
+            diagnostics=diagnostics.to_dict(),
+        )
 
     @property
     def sampler(self) -> Sampler | None:
         """The ``Sampler`` behind the most recent :meth:`mcmc_sample` call, or None.
 
-        Holds the live BUMPS chain state, so the sampling run can be continued
-        with ``fitter.sampler.extend(additional_samples=...)`` instead of
-        starting a fresh chain.
+        Holds the live BUMPS chain state. Continue the chain with
+        :meth:`mcmc_extend`: one continued directly with ``sampler.extend()``
+        is not tracked by this fitter, whose posterior, generation numbers and
+        :meth:`sample_run` then no longer describe it.
         """
         return self._sampler
 
@@ -1502,6 +2055,28 @@ class MultiFitter:
             return
         self.settings.minimizer = minimizer
         self.settings.configure(self.easy_science_multi_fitter)
+
+
+class _SameObjects:
+    """A list compared by the identity of its objects, which it keeps alive."""
+
+    def __init__(self, objects: list):
+        self._objects = objects
+
+    def __eq__(self, other: '_SameObjects') -> bool:
+        return len(self._objects) == len(other._objects) and all(a is b for a, b in zip(self._objects, other._objects))
+
+
+def _dependency(parameter: Parameter) -> tuple | None:
+    """What a dependent parameter follows: the expression and the object behind each of its names."""
+    if parameter.independent:
+        return None
+    sources = tuple(
+        # Parameters are compared by their own entries; any other input is a plain number.
+        (name, source.unique_name, None if isinstance(source, Parameter) else source.value)
+        for name, source in sorted((parameter.dependency_map or {}).items())
+    )
+    return parameter.dependency_expression, sources
 
 
 def _flatten_list(this_list: list) -> list:

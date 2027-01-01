@@ -585,6 +585,10 @@ class TestUnsmearedCurveLeavesTheModelAlone:
 # ----------------------------------------------------------------------------
 
 
+class _Reached(Exception):
+    """Raised in place of sampling, once the test has seen what the sampler was given."""
+
+
 class TestSamplingUsesDatasetResolution:
     """`Project.prepare_sample` + `mcmc_sample()` compare each dataset to the curve the fit does."""
 
@@ -612,9 +616,10 @@ class TestSamplingUsesDatasetResolution:
             return seen['prepared']
 
         monkeypatch.setattr(MultiFitter, 'prepare', prepare)
+        fitter.fit_datasets[0].model.scale.fixed = False
         sampler = MagicMock()
-        sampler.sample.return_value = MagicMock(draws=np.ones((4, 1)), param_names=['p'], state=None, logp=np.zeros(4))
-        with patch('easyreflectometry.fitting.Sampler') as sampler_class:
+        sampler.sample.side_effect = _Reached
+        with patch('easyreflectometry.fitting.Sampler') as sampler_class, pytest.raises(_Reached):
             sampler_class.from_fitter.return_value = sampler
             fitter.mcmc_sample(samples=4, burn=1, thin=1)
         seen['sampler_kwargs'] = dict(zip(('fitter', 'x', 'y', 'weights'), sampler_class.from_fitter.call_args.args))
@@ -701,9 +706,11 @@ class TestSamplerBoundary:
             residuals = np.asarray(problem.residuals())
             seen['chi2'] = float(np.sum(residuals**2))
             seen['points'] = residuals.size
-            return {'draws': np.zeros((1, 1)), 'param_names': ['p'], 'logp': np.zeros(1), 'internal_bumps_object': None}
+            raise _Reached
 
-        with patch.object(DreamSampler, 'run', run):
+        for dataset in fitter.fit_datasets:
+            dataset.model.scale.fixed = False
+        with patch.object(DreamSampler, 'run', run), pytest.raises(_Reached):
             fitter.mcmc_sample(data, samples=4, burn=1, thin=1, **kwargs)
         return seen['chi2'], seen['points']
 

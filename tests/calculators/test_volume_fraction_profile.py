@@ -62,7 +62,7 @@ class TestAgainstCalculators:
         assert_allclose(real, sld_ref, atol=1e-9)
 
         # the imaginary part against an independent smear of the per-slab iSLDs
-        slabs, labels, _ = _resolve_slabs(model.sample)
+        slabs, labels, *_ = _resolve_slabs(model.sample)
         name_of = {key: label for key, label in labels.items()}
         slab_isld = [sum(materials[name_of[key]].isld.value * f for key, f in slab.composition.items()) for slab in slabs]
         thickness = np.array([slab.thickness for slab in slabs])

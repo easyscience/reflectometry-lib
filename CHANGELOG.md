@@ -1,5 +1,47 @@
 # Unreleased
 
+## Bayesian analysis
+
+- New: `mcmc_sample` takes a `seed`. The same seed, settings and
+  starting values give the same draws; without one, the seed used is
+  returned.
+- New: `MultiFitter.mcmc_extend` continues a chain without losing stored
+  draws, and `MultiFitter.select_posterior` discards, thins or drops
+  outlier chains without sampling again.
+- New: `diagnose` reports R-hat, bulk and tail effective sample size,
+  Monte Carlo error, autocorrelation time and a Geweke test for each
+  parameter, with one status.
+- New: credible bands per dataset and spin channel
+  (`MultiFitter.predictive_reflectivity`), on the magnetic SLD and on
+  volume fractions, at any credible level. A band follows every sampled
+  parameter, also those of another model.
+- New: the sampling settings and the credible level are part of
+  `FitSettings` and saved with the project.
+- New: `Project.record_sample` keeps a record of a sampling run, which
+  the report shows in a Bayesian section.
+- New: the trace plot draws every chain against the generation number.
+- Changed: `mcmc_sample` takes its defaults from the fitter's settings.
+  The default `thin` is 1; it was 10.
+- Changed: the parameters have the values from before the run after
+  sampling. They used to stay at one of the last draws.
+- Changed: fewer than 7 chains are refused; BUMPS fails with them.
+- Changed: `posterior_predictive_reflectivity` and
+  `posterior_predictive_sld_profile` use a random subsample instead of
+  the last draws, and raise `ValueError` for a column that is not a
+  parameter of the model, which they used to skip. The SLD band compares
+  the profiles at the same depth; with a free thickness it did not.
+- Changed: `arviz` is a runtime dependency.
+- Changed: a thinning that would store nothing after the burn-in is
+  refused before sampling starts.
+- Changed: when only a sampling run is recorded, the reflectivity figure
+  of the report shows the datasets of that run.
+- Fixed: the progress of a sampling run reported a wrong total.
+- Fixed: the posterior of a short run could contain burn-in draws.
+- Fixed: a thinned run could fail with an `IndexError`, or overwrite a
+  stored draw, when BUMPS replaced an outlier chain.
+- Fixed: `PosteriorResults.gelman_rubin` failed for a parameter name
+  with a `/`.
+
 ## Fitting
 
 - Fixed: `Bumps_newton` ran in raw parameter units and stopped after a

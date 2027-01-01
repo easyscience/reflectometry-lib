@@ -6,6 +6,14 @@ import numpy as np
 import pytest
 
 
+class _Parameter:
+    """A stand-in for a model parameter: a name and a settable value."""
+
+    def __init__(self, unique_name):
+        self.unique_name = unique_name
+        self.value = 0.0
+
+
 @pytest.fixture
 def sample_draws():
     """Generate synthetic posterior draws for testing."""
@@ -126,7 +134,7 @@ class TestPosteriorPredictiveReflectivity:
         mock_model.unique_name = 'test_model'
         mock_model.interface = MagicMock()
         mock_model.interface.fit_func = MagicMock(return_value=np.ones(50))
-        mock_model.get_all_parameters = MagicMock(return_value=[])
+        mock_model.get_all_parameters = MagicMock(return_value=[_Parameter(name) for name in param_names])
 
         q_values = np.linspace(0.01, 0.3, 50)
         median, lower, upper = posterior_predictive_reflectivity(
@@ -153,7 +161,7 @@ class TestPosteriorPredictiveSLDProfile:
         mock_model.unique_name = 'test_model'
         mock_model.interface = MagicMock()
         mock_model.interface.sld_profile = MagicMock(return_value=(np.linspace(0, 500, 100), np.ones(100) * 2.0))
-        mock_model.get_all_parameters = MagicMock(return_value=[])
+        mock_model.get_all_parameters = MagicMock(return_value=[_Parameter(name) for name in param_names])
 
         z, median, lower, upper = posterior_predictive_sld_profile(
             draws,
@@ -161,10 +169,7 @@ class TestPosteriorPredictiveSLDProfile:
             mock_model,
             n_samples=20,
         )
-        assert z.shape == (100,)
-        assert median.shape == (100,)
-        assert lower.shape == (100,)
-        assert upper.shape == (100,)
+        assert z.shape == median.shape == lower.shape == upper.shape == (500,)
 
 
 class TestCornerPlot:
@@ -181,107 +186,6 @@ class TestCornerPlot:
         fig = plot_corner(draws, param_names)
         assert isinstance(fig, Figure)
         assert len(fig.data) > 0
-
-
-class TestSaveRestoreParameterState:
-    def test_save_and_restore(self):
-        """Test that parameter state save/restore works correctly."""
-        from easyreflectometry.analysis.bayesian import _restore_parameter_state
-        from easyreflectometry.analysis.bayesian import _save_parameter_state
-
-        # Use simple objects that support attribute assignment
-        class MockParam:
-            def __init__(self, unique_name, raw_value, error, independent=True):
-                self.unique_name = unique_name
-                self.value = raw_value
-                self.error = error
-                self.independent = independent
-
-        param1 = MockParam('param_a', 1.5, 0.1)
-        param2 = MockParam('param_b', 3.0, 0.2)
-
-        class MockModel:
-            def get_all_parameters(self):
-                return [param1, param2]
-
-        model = MockModel()
-
-        state = _save_parameter_state(model)
-        assert state['param_a'] == (1.5, 0.1)
-        assert state['param_b'] == (3.0, 0.2)
-
-        # Modify values
-        param1.raw_value = 99.0
-        param1.value = 99.0
-        param2.raw_value = 99.0
-        param2.value = 99.0
-
-        _restore_parameter_state(model, state)
-        assert param1.value == 1.5
-        assert param1.error == 0.1
-        assert param2.value == 3.0
-        assert param2.error == 0.2
-
-    def test_dependent_parameters_are_left_alone(self):
-        """Derived parameters cannot be written back, and do not need to be."""
-        from easyreflectometry.analysis.bayesian import _restore_parameter_state
-        from easyreflectometry.analysis.bayesian import _save_parameter_state
-
-        class MockParam:
-            def __init__(self, unique_name, independent):
-                self.unique_name = unique_name
-                self.value = 1.0
-                self.error = 0.1
-                self.independent = independent
-
-            def __setattr__(self, name, value):
-                if name in ('value', 'error') and not self.__dict__.get('independent', True):
-                    raise AttributeError(f'This is a dependent parameter, its {name} cannot be set directly.')
-                super().__setattr__(name, value)
-
-        free = MockParam('free', True)
-        derived = MockParam('derived', False)
-
-        class MockModel:
-            def get_all_parameters(self):
-                return [free, derived]
-
-        model = MockModel()
-        state = _save_parameter_state(model)
-
-        assert 'derived' not in state
-        _restore_parameter_state(model, state)  # would raise if it wrote to `derived`
-        assert free.value == 1.0
-
-
-class TestApplyDraw:
-    def test_apply_draw_updates_parameters(self):
-        """Test that _apply_draw sets parameter values correctly."""
-        from easyreflectometry.analysis.bayesian import _apply_draw
-
-        class MockParam:
-            def __init__(self, unique_name):
-                self.unique_name = unique_name
-                self.value = None
-
-        param_a = MockParam('thickness')
-        param_b = MockParam('sld')
-
-        class MockModel:
-            def get_all_parameters(self):
-                return [param_a, param_b]
-
-        model = MockModel()
-        draws = np.array([[250.0, 2.0], [260.0, 2.1]])
-        param_names = ['thickness', 'sld']
-
-        _apply_draw(model, draws, param_names, row=0)
-        assert param_a.value == 250.0
-        assert param_b.value == 2.0
-
-        _apply_draw(model, draws, param_names, row=1)
-        assert param_a.value == 260.0
-        assert param_b.value == 2.1
 
 
 class TestGelmanRubinRequiresMultipleChains:
@@ -306,36 +210,15 @@ class TestGelmanRubinRequiresMultipleChains:
         with pytest.raises(ValueError, match='at least 2 chains'):
             pr.gelman_rubin()
 
-    def test_accepts_multi_chain(self, sample_draws, monkeypatch):
-        """With n_chains >= 2 the diagnostic should forward to arviz and return its values."""
-        pytest.importorskip('arviz')
-        from easyreflectometry.analysis import bayesian as bayesian_mod
+    def test_accepts_multi_chain(self):
         from easyreflectometry.analysis.bayesian import PosteriorResults
 
-        draws, param_names = sample_draws
-        rng = np.random.default_rng(7)
-        second = np.column_stack([
-            rng.normal(loc=250, scale=10, size=draws.shape[0]),
-            rng.normal(loc=2.0, scale=0.2, size=draws.shape[0]),
-        ])
-        multi = np.stack([draws, second], axis=0)  # (2, n_draws, n_params)
-
-        # Stub arviz.rhat so the test verifies the wrapper's contract (≥2 chains
-        # accepted, results unpacked per parameter) without depending on arviz's
-        # small-sample numerics, which can raise platform-specific TypeErrors.
-        class _FakeRhatVar:
-            def __init__(self, value: float) -> None:
-                self.values = np.array(value)
-
-        fake_rhat = {name: _FakeRhatVar(1.01 + 0.001 * i) for i, name in enumerate(param_names)}
-        monkeypatch.setattr(bayesian_mod._arviz, 'rhat', lambda _data: fake_rhat)
-
-        pr = PosteriorResults(multi, param_names)
-        result = pr.gelman_rubin()
-        assert isinstance(result, dict)
-        for i, name in enumerate(param_names):
-            assert name in result
-            assert result[name] == pytest.approx(1.01 + 0.001 * i)
+        chains = np.random.default_rng(7).normal(size=(4, 500, 2))
+        chains[0, :, 1] += 5  # one chain elsewhere
+        # arviz 1.x refuses a variable name with a '/'.
+        result = PosteriorResults(chains, ['Si/Air', 'b']).gelman_rubin()
+        assert result['Si/Air'] == pytest.approx(1.0, abs=0.02)
+        assert result['b'] > 1.1
 
 
 class TestPlotFigureFallbackWarnings:
@@ -549,13 +432,6 @@ class TestWrapPairLabel:
 
 
 class TestRequireHelpers:
-    def test_require_arviz_raises_when_unavailable(self, monkeypatch):
-        from easyreflectometry.analysis import bayesian as bayesian_mod
-
-        monkeypatch.setattr(bayesian_mod, '_HAS_ARVIZ', False)
-        with pytest.raises(ImportError, match='arviz'):
-            bayesian_mod._require_arviz()
-
     def test_require_plotly_raises_when_unavailable(self, monkeypatch):
         import builtins
 
@@ -571,17 +447,6 @@ class TestRequireHelpers:
         monkeypatch.setattr(builtins, '__import__', _fake_import)
         with pytest.raises(ImportError, match='plotly'):
             _require_plotly()
-
-    def test_gelman_rubin_warns_and_returns_none_without_arviz(self, sample_draws, monkeypatch):
-        from easyreflectometry.analysis import bayesian as bayesian_mod
-        from easyreflectometry.analysis.bayesian import PosteriorResults
-
-        draws, param_names = sample_draws
-        pr = PosteriorResults(draws, param_names)
-        monkeypatch.setattr(bayesian_mod, '_HAS_ARVIZ', False)
-        with pytest.warns(UserWarning, match='arviz'):
-            result = pr.gelman_rubin()
-        assert result is None
 
 
 # ===================================================================
@@ -623,15 +488,54 @@ class TestPlotTraceFigure:
         # One line trace and one histogram per parameter for the single chain.
         assert len(fig.data) == 2 * len(param_names)
 
-    def test_returns_figure_for_multi_chain_draws(self, sample_draws):
-        Figure = pytest.importorskip('plotly.graph_objects').Figure
+    def test_one_line_per_chain_over_the_generations(self, sample_draws):
+        pytest.importorskip('plotly')
         from easyreflectometry.analysis.bayesian import plot_trace
 
         draws, param_names = sample_draws
-        multi = np.stack([draws, draws + 1.0], axis=0)  # (2, n_draws, n_params)
-        fig = plot_trace(multi, param_names, return_figure=True)
-        assert isinstance(fig, Figure)
-        assert len(fig.data) == 2 * 2 * len(param_names)
+        chains = np.stack([draws, draws + 1.0, draws + 2.0])  # (3, n_draws, n_params)
+        generations = 2001 + 2 * np.arange(len(draws))
+        kept = chains[:2, 11::3].reshape(-1, 2)
+        fig = plot_trace(
+            chains,
+            param_names,
+            return_figure=True,
+            generations=generations,
+            kept_from=2023,
+            dropped_chains=(2,),
+            histogram_draws=kept,
+        )
+        lines = [trace for trace in fig.data if trace.type == 'scatter']
+        histograms = [trace for trace in fig.data if trace.type == 'histogram']
+        assert len(lines) == 3 * 2 and len(histograms) == 2
+        np.testing.assert_array_equal(lines[0].x, generations)
+        np.testing.assert_array_equal(lines[1].y, chains[1, :, 0])
+        assert lines[0].line.color == lines[1].line.color != lines[2].line.color
+        # The histogram has the posterior's own draws, not the rows the extra thinning skipped.
+        np.testing.assert_array_equal(histograms[1].x, kept[:, 1])
+        assert {shape.x1 for shape in fig.layout.shapes} == {2023}
+
+    def test_the_histogram_leaves_out_what_is_not_kept(self):
+        pytest.importorskip('plotly')
+        from easyreflectometry.analysis.bayesian import plot_trace
+
+        chains = np.arange(4 * 30, dtype=float).reshape(4, 30, 1)
+        generations = np.arange(1, 31)
+        fig = plot_trace(chains, ['a'], return_figure=True, generations=generations, kept_from=11, dropped_chains=(3, 3))
+        (histogram,) = (trace for trace in fig.data if trace.type == 'histogram')
+        np.testing.assert_array_equal(histogram.x, chains[:3, 10:, 0].ravel())
+        assert [trace.name for trace in fig.data if trace.type == 'scatter'].count('chain 3') == 1
+
+    def test_many_chains_are_subsampled_but_dropped_ones_stay(self):
+        pytest.importorskip('plotly')
+        from easyreflectometry.analysis.bayesian import plot_trace
+
+        chains = np.zeros((50, 1200, 1))
+        fig = plot_trace(chains, ['a'], return_figure=True, dropped_chains=(7, 48), max_chains=5)
+        names = [trace.name for trace in fig.data if trace.type == 'scatter']
+        assert len(names) == 5 and {'chain 7', 'chain 48'} <= set(names)
+        assert '5 of 50 chains' in fig.layout.title.text
+        assert len(fig.data[0].x) == 400  # every third of 1200 points
 
     def test_inline_path_delegates_to_arviz(self, sample_draws, monkeypatch):
         pytest.importorskip('arviz')
@@ -946,7 +850,7 @@ class TestPosteriorPredictiveReflectivityResolution:
         model.interface = _Interface()
         model.interface.fit_func = fit_func if fit_func is not None else MagicMock(return_value=np.ones(50))
         model.interface.fit_func_for = fit_func_for if fit_func_for is not None else MagicMock()
-        model.get_all_parameters = MagicMock(return_value=[])
+        model.get_all_parameters = MagicMock(return_value=[_Parameter('Film_thickness'), _Parameter('Film_sld')])
         return model
 
     @staticmethod
@@ -971,7 +875,7 @@ class TestPosteriorPredictiveReflectivityResolution:
 
         # The load-bearing assertion: the resolution reaches the calculator only
         # through the bound evaluator. Do not simplify it away.
-        mock_model.interface.fit_func_for.assert_called_once_with(resolution_function=resolution)
+        mock_model.interface.fit_func_for.assert_called_once_with(channel=None, resolution_function=resolution)
         assert bound.call_count == 5
         assert all(call.args[1] == 'test_model' for call in bound.call_args_list)
         assert not mock_model.interface.fit_func.called
@@ -1113,6 +1017,31 @@ class TestPosteriorHelpersOnARealModel:
 
         assert z.shape == median.shape == lower.shape == upper.shape
         assert self._state(model) == before
+
+    def test_the_credible_level_sets_the_width(self):
+        from easyreflectometry.analysis.bayesian import posterior_predictive_reflectivity
+        from easyreflectometry.analysis.bayesian import posterior_predictive_sld_profile
+
+        model, film = self._model()
+        draws, names = self._draws(model, film)
+        _, wide, _ = posterior_predictive_reflectivity(draws, names, model, self.Q, credible_level=0.9)
+        _, narrow, _ = posterior_predictive_reflectivity(draws, names, model, self.Q, credible_level=0.3)
+        assert np.all(narrow >= wide) and not np.allclose(narrow, wide)
+        with pytest.raises(ValueError, match='credible level'):
+            posterior_predictive_sld_profile(draws, names, model, credible_level=1.0)
+
+    def test_a_column_the_model_does_not_have_raises_unless_the_parameters_are_given(self):
+        from easyreflectometry.analysis.bayesian import posterior_predictive_reflectivity
+        from easyreflectometry.analysis.bayesian import posterior_predictive_sld_profile
+
+        model, film = self._model()
+        draws, names = self._draws(model, film)
+        with pytest.raises(ValueError, match="'elsewhere'.*pass the sampled parameters"):
+            posterior_predictive_reflectivity(draws, [names[0], 'elsewhere'], model, self.Q)
+        with pytest.raises(ValueError, match='elsewhere'):
+            posterior_predictive_sld_profile(draws, [names[0], 'elsewhere'], model)
+        given = [film.thickness, model.scale]
+        posterior_predictive_reflectivity(draws, [names[0], 'elsewhere'], model, self.Q, parameters=given)
 
     def test_values_and_errors_are_restored_when_an_evaluation_raises(self, monkeypatch):
         from easyreflectometry.analysis.bayesian import posterior_predictive_reflectivity
