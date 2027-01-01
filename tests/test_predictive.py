@@ -94,6 +94,7 @@ def test_subsample_and_restore():
         ({'n_draws': 0}, 'n_draws'),
         ({'draws': draws[:0]}, 'no posterior'),
         ({'draws': draws[:, :1]}, '1 col'),
+        ({'draws': draws[np.newaxis]}, 'shape'),
     ):
         with pytest.raises(ValueError, match=message):
             predictive_curves(**{'draws': draws, 'parameters': parameters, 'evaluators': [], **kwargs})

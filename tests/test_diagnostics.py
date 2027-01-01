@@ -117,3 +117,8 @@ def test_to_dict_is_json():
     content = json.loads(json.dumps(diagnose(_ar1(10, 300, 2), ['p', 'q']).to_dict()))
     assert [parameter['name'] for parameter in content['parameters']] == ['p', 'q']
     assert content['thresholds']['rhat_fail'] == 1.1
+
+
+def test_names_must_match_the_columns():
+    with pytest.raises(ValueError, match='2 parameters but 1 names'):
+        diagnose(np.zeros((4, 100, 2)), ['p'])

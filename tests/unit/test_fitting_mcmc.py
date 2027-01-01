@@ -58,7 +58,7 @@ def _make_data(variances: np.ndarray, n: int = 10) -> sc.DataGroup:
 def _fake_sampling_results(param_names=('a', 'b')):
     """What the core ``Sampler.sample`` returns: here one stored generation of 10 chains."""
     n_params = len(param_names)
-    state = MagicMock(portion=1.0, thinning=1, total_generations=1)
+    state = MagicMock(portion=1.0, thinning=1, total_generations=1, generation=1, Ngen=1)
     state.chains.return_value = (np.arange(1), np.ones((1, 10, n_params)), np.zeros((1, 10)))
     state.acceptance_rate.return_value = (np.arange(1), np.array([25.0]))
     return MagicMock(param_names=list(param_names), state=state)

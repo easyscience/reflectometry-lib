@@ -12,6 +12,9 @@ from bumps.dream.state import MCMCDraw
 from easyscience import Minimizers
 from easyscience import global_object
 
+from easyreflectometry import constrain_equal
+from easyreflectometry import fitting
+from easyreflectometry import unconstrain
 from easyreflectometry.analysis.chain import ChainSelection
 from easyreflectometry.calculators import CalculatorFactory
 from easyreflectometry.data import DataSet1D
@@ -19,6 +22,7 @@ from easyreflectometry.data import PolarizedDataSet
 from easyreflectometry.fitting import MultiFitter
 from easyreflectometry.model import Model
 from easyreflectometry.model import PercentageFwhm
+from easyreflectometry.model import Pointwise
 from easyreflectometry.project import Project
 from easyreflectometry.sample import Layer
 from easyreflectometry.sample import Material
@@ -98,6 +102,20 @@ class TestSeed:
         first = _run(_fitter(), seed=None)
         assert isinstance(first['seed'], int) and 0 <= first['seed'] < 2**31
         np.testing.assert_array_equal(first['draws'], _run(_fitter(), seed=first['seed'])['draws'])
+
+
+def test_numpy_state_is_restored_when_seeding_fails():
+    before = np.random.get_state()
+
+    def broken():
+        raise RuntimeError('no numba')
+
+    with patch.object(fitting, '_numba_seeder', broken), pytest.raises(RuntimeError, match='no numba'):
+        with fitting._seeded(5):
+            pass
+    after = np.random.get_state()
+    np.testing.assert_array_equal(after[1], before[1])
+    assert after[2:] == before[2:]
 
 
 def test_values_and_numpy_state_are_restored():
@@ -202,6 +220,118 @@ def test_an_automatic_discard_is_read_again():
     np.testing.assert_array_equal(posterior.draws, state.draw().points)
 
 
+def _cheap_curve(item, resolution_function=None):
+    """A stand-in for the calculators, quick and the same on every platform."""
+
+    def evaluate(q):
+        change = _film(item.model).thickness.value - 100
+        return item.model.scale.value * item.y * (1 + 0.001 * change * np.sin(q * 50))
+
+    return evaluate
+
+
+@pytest.mark.parametrize('samples, burn, thin', [(10, 30, 1), (200, 50, 3), (500, 20, 1)])
+def test_an_automatic_discard_covers_the_burn_in(samples, burn, thin):
+    with patch.object(MultiFitter, '_bind', staticmethod(_cheap_curve)):
+        fitter = _fitter()
+        posterior = _run(fitter, samples=samples, burn=burn, thin=thin)['posterior']
+        assert posterior.generations[0] > burn
+        assert posterior.selection.discard == posterior.auto_discard
+        assert fitter.mcmc_extend(100)['posterior'].generations[0] > burn
+        # The stored burn-in can still be looked at.
+        assert fitter.select_posterior(ChainSelection(discard=0)).generations[0] == fitter.stored_chain().generations[0]
+
+
+@pytest.mark.parametrize('settings', [{'thin': 100}, {'samples': 500, 'burn': 0, 'thin': 100}])
+def test_a_thinning_that_stores_nothing_after_the_burn_in_is_refused(settings):
+    fitter = _fitter()
+    with pytest.raises(ValueError, match='Reduce Thinning or increase Samples'):
+        _run(fitter, **settings)
+    assert fitter.sampler is None
+
+
+def test_a_run_stopped_during_burn_in():
+    with patch.object(MultiFitter, '_bind', staticmethod(_cheap_curve)):
+        fitter = _fitter()
+        result = _run(fitter, burn=200, abort_test=_after(15))
+        assert result['stopped'] and len(result['draws'])
+        assert 'stopped during burn-in' in fitter.sample_run().diagnostics['messages'][0]
+
+        burn_in = fitter.stored_chain().generations[-1]
+        assert fitter.mcmc_extend(300)['posterior'].generations[0] > burn_in
+        assert not any('stopped during burn-in' in text for text in fitter.sample_run().diagnostics['messages'])
+
+
+def test_the_trim_does_not_depend_on_the_requested_length():
+    """The same draws give the same posterior, however many more had been asked for."""
+    results = []
+    with patch.object(MultiFitter, '_bind', staticmethod(_cheap_curve)):
+        for requested in (100, 20_000):
+            fitter = _fitter()
+            _run(fitter, samples=5000, burn=500, seed=3)
+            posterior = fitter.mcmc_extend(requested, seed=5, abort_test=_after(5))['posterior']
+            results.append((fitter.stored_chain(), posterior))
+    (stored, first), (other_stored, second) = results
+    np.testing.assert_array_equal(stored.chains, other_stored.chains)
+    np.testing.assert_array_equal(first.draws, second.draws)
+    assert (first.auto_discard, first.burn_detected, first.dropped_chains) == (
+        second.auto_discard,
+        second.burn_detected,
+        second.dropped_chains,
+    )
+
+
+@pytest.mark.parametrize('thin', [10, 3])
+def test_outliers_replaced_during_a_thinned_run(thin):
+    """BUMPS 1.1.0 indexes its thinned history with the unthinned index: an IndexError, or a wrong row."""
+    recorded, replaced = [], []
+    generation, replace = MCMCDraw._generation, MCMCDraw.remove_outliers
+
+    def record(self, *args, **kwargs):
+        points = kwargs['x'] if 'x' in kwargs else args[1]
+        recorded.append(np.array(points))
+        return generation(self, *args, **kwargs)
+
+    def outlier(self, x, logp, test='IQR'):
+        with patch('bumps.dream.state.identify_outliers', lambda *_: np.array([2])):
+            replaced.append(replace(self, x, logp, test))
+        return replaced[-1]
+
+    with (
+        patch.object(MultiFitter, '_bind', staticmethod(_cheap_curve)),
+        patch.object(MCMCDraw, '_generation', record),
+        patch.object(MCMCDraw, 'remove_outliers', outlier),
+    ):
+        fitter = _fitter()
+        _run(fitter, samples=100, burn=60, thin=thin)
+    assert replaced
+    stored = fitter.stored_chain()
+    for row, number in enumerate(stored.generations):
+        np.testing.assert_array_equal(stored.chains[:, row], recorded[number - 1])
+
+
+@pytest.mark.parametrize(
+    'samples, seed, message',
+    [
+        (0, None, 'additional_samples'),
+        (1.5, None, 'additional_samples'),
+        (True, None, 'additional_samples'),
+        (10, 2**31, 'seed'),
+        (10, True, 'seed'),
+        (10, -1, 'seed'),
+    ],
+)
+def test_invalid_extensions_are_refused(samples, seed, message):
+    fitter = _fitter()
+    with patch.object(MultiFitter, '_bind', staticmethod(_cheap_curve)):
+        _run(fitter, samples=100)
+        n_stored = len(fitter.stored_chain().generations)
+        with pytest.raises(ValueError, match=message):
+            fitter.mcmc_extend(samples, seed=seed)
+    assert len(fitter.stored_chain().generations) == n_stored
+    assert fitter.sample_run().extensions == ()
+
+
 def test_an_invalid_selection_leaves_the_current_one():
     fitter = _fitter()
     with pytest.raises(RuntimeError, match='run mcmc_sample'):
@@ -262,6 +392,61 @@ def test_extend_is_refused_after_a_model_edit(edit, message):
     assert fitter.extend_blocker().endswith('since the chain was sampled.')
     with pytest.raises(ValueError, match=message):
         fitter.mcmc_extend(100)
+
+
+def test_a_constraint_tied_to_another_parameter_counts():
+    """`constrain_equal` writes the same expression whatever the parameter follows."""
+    fitter = _fitter()
+    model = fitter.fit_datasets[0].model
+    dependent, other = model.sample[2].layers[0].roughness, model.sample[3].layers[0].roughness
+    other.value = 9.0
+    constrain_equal(dependent, _film(model).roughness)
+    _run(fitter, samples=100)
+    assert fitter.extend_blocker() == ''
+    unconstrain(dependent)
+    constrain_equal(dependent, other)
+    assert 'structure or a constraint' in fitter.extend_blocker()
+
+
+def test_a_sampled_parameter_others_follow_may_move():
+    fitter = _fitter()
+    model = fitter.fit_datasets[0].model
+    constrain_equal(model.sample[2].layers[0].thickness, _film(model).thickness)
+    _run(fitter, samples=100)
+    _film(model).thickness.value = 111
+    assert fitter.extend_blocker() == ''
+
+
+def _pointwise(width):
+    return [Q, np.ones_like(Q), (Q * width) ** 2]
+
+
+@pytest.mark.parametrize('of_the_model', [False, True])
+def test_a_resolution_edited_in_place_counts(of_the_model):
+    fitter = _fitter()
+    dataset = fitter.fit_datasets[0]
+    owner = dataset.model if of_the_model else dataset
+    owner.resolution_function = Pointwise(_pointwise(0.003))
+    _run(fitter, samples=100)
+    assert fitter.extend_blocker() == ''
+    owner.resolution_function.q_data_points = _pointwise(0.05)
+    assert 'resolution changed' in fitter.extend_blocker()
+
+
+def test_data_edited_in_place_counts_and_leaves_the_bands():
+    fitter = _fitter()
+    dataset = fitter.fit_datasets[0]
+    dataset.x, dataset.y = Q.copy(), np.array(dataset.y)
+    _run(fitter, samples=100)
+    (before,) = fitter.predictive_reflectivity(n_draws=4)
+    dataset.x[0] = 0.008
+    (after,) = fitter.predictive_reflectivity(n_draws=4)
+    np.testing.assert_array_equal(after.x, Q)
+    np.testing.assert_array_equal(after.samples, before.samples)
+    assert "dataset's data changed" in fitter.extend_blocker()
+
+    after.x[:] = 0  # the caller's own copy
+    np.testing.assert_array_equal(fitter.predictive_reflectivity(n_draws=4)[0].x, Q)
 
 
 def test_a_fixed_parameter_outside_the_sampled_models_counts():

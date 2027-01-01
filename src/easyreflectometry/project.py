@@ -729,13 +729,16 @@ class Project:
         Record it again after an extension, another selection of its draws or
         another credible level (:attr:`fit_settings`).
         """
-        inputs = []
-        for dataset, channel in zip(fitter.fit_datasets, fitter.fit_channels):
-            key, experiment = next(
-                (item for item in self._experiments.items() if any(dataset is known for known in datasets_of(item[1]))),
-                (None, dataset),
-            )
-            inputs.append((key, experiment.name, None if channel is None else channel.value))
+        # Experiments may have been removed since the run: those have no key.
+        owners = {
+            id(dataset): (key, experiment.name)
+            for key, experiment in self._experiments.items()
+            for dataset in datasets_of(experiment)
+        }
+        inputs = [
+            (*owners.get(id(dataset), (None, dataset.name)), None if channel is None else channel.value)
+            for dataset, channel in zip(fitter.fit_datasets, fitter.fit_channels)
+        ]
         run = fitter.sample_run(self._fit_settings.credible_level)
         self._last_sample = dataclasses.replace(run, inputs=tuple(inputs))
         return self._last_sample

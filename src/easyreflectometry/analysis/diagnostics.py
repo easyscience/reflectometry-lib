@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from dataclasses import dataclass
+from typing import Any
 from typing import Callable
 
 import arviz
@@ -48,9 +49,9 @@ class ParameterDiagnostics:
     mcse_mean : float | None
         Monte Carlo standard error of the mean.
     tau : float | None
-        Integrated autocorrelation time, in generations. It cannot come out
-        below the spacing of the draws, so for a thinned chain it is an upper
-        estimate.
+        Integrated autocorrelation time of the draws used, estimated from the
+        effective sample size of the mean and given in generations. A thinned
+        chain holds no information on correlations shorter than its spacing.
     geweke_z : float | None
         Difference between the means of the first tenth and the last half of
         the chains, in standard errors.
@@ -109,14 +110,16 @@ def diagnose(
     """
     chains = np.asarray(chains, dtype=float)
     n_chains, n_draws, n_parameters = chains.shape
+    if len(param_names) != n_parameters:
+        raise ValueError(f'The chains have {n_parameters} parameters but {len(param_names)} names were given.')
+    # Named by column: parameter names need not be valid arviz variable names.
+    columns = [str(i) for i in range(n_parameters)]
     messages = []
     nothing = [None] * n_parameters
 
-    def statistic(function: Callable, draws: np.ndarray, **kwargs) -> list[float | None]:
-        # Named by column: parameter names need not be valid arviz variable names.
-        columns = [str(i) for i in range(n_parameters)]
+    def statistic(function: Callable, data: Any, **kwargs) -> list[float | None]:
         try:
-            values = function(_to_arviz_data(draws, columns), **kwargs)
+            values = function(data, **kwargs)
             return [_finite(float(values[column].values)) for column in columns]
         except Exception as error:
             message = f'Diagnostics failed: {error}'
@@ -132,20 +135,23 @@ def diagnose(
             f'Only {n_draws} draws per chain were kept: too few to judge convergence. Increase Samples or reduce Thinning.'
         )
     else:
-        rhat = statistic(arviz.rhat, chains)
-        ess_bulk = statistic(arviz.ess, chains, method='bulk')
-        ess_tail = statistic(arviz.ess, chains, method='tail')
-        ess_mean = statistic(arviz.ess, chains, method='mean')
-        mcse_mean = statistic(arviz.mcse, chains, method='mean')
+        data = _to_arviz_data(chains, columns)
+        rhat = statistic(arviz.rhat, data)
+        ess_bulk = statistic(arviz.ess, data, method='bulk')
+        ess_tail = statistic(arviz.ess, data, method='tail')
+        ess_mean = statistic(arviz.ess, data, method='mean')
+        mcse_mean = statistic(arviz.mcse, data, method='mean')
     if n_draws >= THRESHOLDS.geweke_min_draws_per_chain:
         first, last = chains[:, : n_draws // 10], chains[:, -(n_draws // 2) :]
         difference = first.mean(axis=(0, 1)) - last.mean(axis=(0, 1))
-        errors = zip(statistic(arviz.mcse, first, method='mean'), statistic(arviz.mcse, last, method='mean'))
+        errors = zip(*(statistic(arviz.mcse, _to_arviz_data(part, columns), method='mean') for part in (first, last)))
         geweke = [
             None if None in pair or not any(pair) else _finite(d / math.hypot(*pair)) for d, pair in zip(difference, errors)
         ]
     if burn_detected is False:
-        messages.append('BUMPS found no equilibrium, so the last half of the chain was kept. The chain is probably too short.')
+        messages.append(
+            'BUMPS found no equilibrium, so at most the last half of the chain was kept. The chain is probably too short.'
+        )
     if any(value is not None for value in rhat + ess_bulk):
         messages.insert(0, 'DREAM chains are not independent, so R-hat and ESS are estimates.')
 

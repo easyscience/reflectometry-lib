@@ -31,7 +31,16 @@
   parameter of the model, which they used to skip. The SLD band compares
   the profiles at the same depth; with a free thickness it did not.
 - Changed: `arviz` is a runtime dependency.
+- Changed: a thinning that would store nothing after the burn-in is
+  refused before sampling starts.
+- Changed: when only a sampling run is recorded, the reflectivity figure
+  of the report shows the datasets of that run.
 - Fixed: the progress of a sampling run reported a wrong total.
+- Fixed: the posterior of a short run could contain burn-in draws.
+- Fixed: a thinned run could fail with an `IndexError`, or overwrite a
+  stored draw, when BUMPS replaced an outlier chain.
+- Fixed: `PosteriorResults.gelman_rubin` failed for a parameter name
+  with a `/`.
 
 ## Fitting
 

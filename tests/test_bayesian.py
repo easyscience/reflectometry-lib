@@ -210,36 +210,15 @@ class TestGelmanRubinRequiresMultipleChains:
         with pytest.raises(ValueError, match='at least 2 chains'):
             pr.gelman_rubin()
 
-    def test_accepts_multi_chain(self, sample_draws, monkeypatch):
-        """With n_chains >= 2 the diagnostic should forward to arviz and return its values."""
-        pytest.importorskip('arviz')
-        from easyreflectometry.analysis import bayesian as bayesian_mod
+    def test_accepts_multi_chain(self):
         from easyreflectometry.analysis.bayesian import PosteriorResults
 
-        draws, param_names = sample_draws
-        rng = np.random.default_rng(7)
-        second = np.column_stack([
-            rng.normal(loc=250, scale=10, size=draws.shape[0]),
-            rng.normal(loc=2.0, scale=0.2, size=draws.shape[0]),
-        ])
-        multi = np.stack([draws, second], axis=0)  # (2, n_draws, n_params)
-
-        # Stub arviz.rhat so the test verifies the wrapper's contract (≥2 chains
-        # accepted, results unpacked per parameter) without depending on arviz's
-        # small-sample numerics, which can raise platform-specific TypeErrors.
-        class _FakeRhatVar:
-            def __init__(self, value: float) -> None:
-                self.values = np.array(value)
-
-        fake_rhat = {name: _FakeRhatVar(1.01 + 0.001 * i) for i, name in enumerate(param_names)}
-        monkeypatch.setattr(bayesian_mod._arviz, 'rhat', lambda _data: fake_rhat)
-
-        pr = PosteriorResults(multi, param_names)
-        result = pr.gelman_rubin()
-        assert isinstance(result, dict)
-        for i, name in enumerate(param_names):
-            assert name in result
-            assert result[name] == pytest.approx(1.01 + 0.001 * i)
+        chains = np.random.default_rng(7).normal(size=(4, 500, 2))
+        chains[0, :, 1] += 5  # one chain elsewhere
+        # arviz 1.x refuses a variable name with a '/'.
+        result = PosteriorResults(chains, ['Si/Air', 'b']).gelman_rubin()
+        assert result['Si/Air'] == pytest.approx(1.0, abs=0.02)
+        assert result['b'] > 1.1
 
 
 class TestPlotFigureFallbackWarnings:
@@ -453,13 +432,6 @@ class TestWrapPairLabel:
 
 
 class TestRequireHelpers:
-    def test_require_arviz_raises_when_unavailable(self, monkeypatch):
-        from easyreflectometry.analysis import bayesian as bayesian_mod
-
-        monkeypatch.setattr(bayesian_mod, '_HAS_ARVIZ', False)
-        with pytest.raises(ImportError, match='arviz'):
-            bayesian_mod._require_arviz()
-
     def test_require_plotly_raises_when_unavailable(self, monkeypatch):
         import builtins
 
@@ -475,17 +447,6 @@ class TestRequireHelpers:
         monkeypatch.setattr(builtins, '__import__', _fake_import)
         with pytest.raises(ImportError, match='plotly'):
             _require_plotly()
-
-    def test_gelman_rubin_warns_and_returns_none_without_arviz(self, sample_draws, monkeypatch):
-        from easyreflectometry.analysis import bayesian as bayesian_mod
-        from easyreflectometry.analysis.bayesian import PosteriorResults
-
-        draws, param_names = sample_draws
-        pr = PosteriorResults(draws, param_names)
-        monkeypatch.setattr(bayesian_mod, '_HAS_ARVIZ', False)
-        with pytest.warns(UserWarning, match='arviz'):
-            result = pr.gelman_rubin()
-        assert result is None
 
 
 # ===================================================================
@@ -553,6 +514,17 @@ class TestPlotTraceFigure:
         # The histogram has the posterior's own draws, not the rows the extra thinning skipped.
         np.testing.assert_array_equal(histograms[1].x, kept[:, 1])
         assert {shape.x1 for shape in fig.layout.shapes} == {2023}
+
+    def test_the_histogram_leaves_out_what_is_not_kept(self):
+        pytest.importorskip('plotly')
+        from easyreflectometry.analysis.bayesian import plot_trace
+
+        chains = np.arange(4 * 30, dtype=float).reshape(4, 30, 1)
+        generations = np.arange(1, 31)
+        fig = plot_trace(chains, ['a'], return_figure=True, generations=generations, kept_from=11, dropped_chains=(3, 3))
+        (histogram,) = (trace for trace in fig.data if trace.type == 'histogram')
+        np.testing.assert_array_equal(histogram.x, chains[:3, 10:, 0].ravel())
+        assert [trace.name for trace in fig.data if trace.type == 'scatter'].count('chain 3') == 1
 
     def test_many_chains_are_subsampled_but_dropped_ones_stay(self):
         pytest.importorskip('plotly')

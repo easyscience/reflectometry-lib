@@ -607,6 +607,10 @@ class TestSummaryBayesian:
             summary.save_fit_experiment_plot(tmp_path / 'figure.png')
         assert [len(x) for x, _, _ in filled] == [len(self.Q) - 5] * 2
 
+    def test_sampling_alone_selects_the_datasets(self, sampled: Project) -> None:
+        assert sampled.last_fit is None and len(sampled.experiments) > 2
+        assert [entry.label for entry in Summary(sampled)._reflectivity_series()] == ['Model data', 'H2O data']
+
     def test_the_pdf_has_the_section(self, sampled: Project, tmp_path) -> None:
         sampled.set_path_project_parent(tmp_path)
         sampled.create()

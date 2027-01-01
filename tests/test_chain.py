@@ -10,8 +10,6 @@ from easyreflectometry.analysis.chain import ChainSelection
 from easyreflectometry.analysis.chain import select_chain
 from easyreflectometry.analysis.chain import stored_generations
 
-NAMES = ['a', 'b']
-
 
 def _state(n_generations=40, n_chains=10, portion=0.75, bad_chain=None, n_parameters=2):
     """A BUMPS chain filled with random draws; ``bad_chain`` sits at a much lower probability."""
@@ -75,8 +73,10 @@ def test_selection_is_pure_and_rejects_bad_input():
 
     for selection, message in (
         (ChainSelection(discard=40), '0 to 39'),
-        (ChainSelection(discard=-1), '0 to 39'),
+        (ChainSelection(discard=-1), 'at least 0'),
+        (ChainSelection(discard=1.5), 'integer'),
         (ChainSelection(thin=0), 'thinning'),
+        (ChainSelection(thin=1.5), 'integer'),
         (ChainSelection(outliers='magic'), 'Unknown outlier test'),
     ):
         with pytest.raises(ValueError, match=message):

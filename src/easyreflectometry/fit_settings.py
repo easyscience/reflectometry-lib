@@ -252,12 +252,11 @@ class SamplingSettings:
         """Check every field; raises ValueError naming the first offending one."""
         for name, lowest in (('samples', 1), ('burn', 0), ('thin', 1), ('population', 1)):
             value = getattr(self, name)
-            if not _is_int(value) or value < lowest:
-                raise ValueError(f'Sampling {name} must be an integer of at least {lowest}, got {value!r}.')
+            check_integer(f'Sampling {name}', value, lowest)
         if self.initializer not in INITIALIZERS:
             raise ValueError(f'Unknown sampling initializer {self.initializer!r}; must be one of {INITIALIZERS}.')
-        if self.seed is not None and not (_is_int(self.seed) and 0 <= self.seed <= MAX_SEED):
-            raise ValueError(f'Sampling seed must be an integer from 0 to {MAX_SEED}, got {self.seed!r}.')
+        if self.seed is not None:
+            check_seed(self.seed)
 
     def to_dict(self) -> dict:
         """Serializable form, as stored in a project file."""
@@ -507,6 +506,18 @@ def _check_mode(value: Any, minimizer: Minimizers) -> str:
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def check_integer(name: str, value: Any, lowest: int) -> None:
+    """Raise ValueError unless `value` is an integer of at least `lowest`."""
+    if not _is_int(value) or value < lowest:
+        raise ValueError(f'{name} must be an integer of at least {lowest}, got {value!r}.')
+
+
+def check_seed(value: Any) -> None:
+    """Raise ValueError unless `value` is an integer from 0 to :data:`MAX_SEED`."""
+    if not _is_int(value) or not 0 <= value <= MAX_SEED:
+        raise ValueError(f'Sampling seed must be an integer from 0 to {MAX_SEED}, got {value!r}.')
 
 
 def check_credible_level(value: Any) -> float:

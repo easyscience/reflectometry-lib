@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from easyreflectometry.analysis.bayesian import PosteriorResults
+from easyreflectometry.fit_settings import check_integer
 
 OUTLIER_TESTS = ('iqr', 'grubbs', 'mahal', 'none')
 
@@ -27,8 +28,8 @@ class ChainSelection:
     Attributes
     ----------
     discard : int | None
-        Stored generations dropped from the start. None: the run's own
-        automatic trim.
+        Stored generations dropped from the start. None: the burn-in of the
+        run, or more where BUMPS finds equilibrium only later.
     thin : int
         Of what is left, keep every ``thin``-th stored generation. This comes
         on top of the thinning of the run.
@@ -92,10 +93,10 @@ def select_chain(
     _, chains, logp = state.chains()
     n_stored, n_chains, n_parameters = chains.shape
     discard = auto_discard if selection.discard is None else selection.discard
-    if not 0 <= discard < n_stored:
+    check_integer('The number of generations to discard', discard, 0)
+    if discard >= n_stored:
         raise ValueError(f'Cannot discard {discard} generations: the chain has {n_stored}, so 0 to {n_stored - 1}.')
-    if selection.thin < 1:
-        raise ValueError(f'The extra thinning must be at least 1, got {selection.thin}.')
+    check_integer('The extra thinning', selection.thin, 1)
     if selection.outliers not in OUTLIER_TESTS:
         raise ValueError(f'Unknown outlier test {selection.outliers!r}; must be one of {OUTLIER_TESTS}.')
 

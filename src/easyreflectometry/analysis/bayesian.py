@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import math
 import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -13,6 +15,7 @@ from typing import Any
 from typing import Callable
 from typing import Sequence
 
+import arviz as _arviz
 import numpy as np
 from easyscience.fitting.engine_base import PARAMETER_PREFIX
 
@@ -22,18 +25,6 @@ if TYPE_CHECKING:
     from easyscience.variable import Parameter
 
     from easyreflectometry.model import ResolutionFunction
-
-try:
-    import arviz as _arviz
-
-    _HAS_ARVIZ = True
-except ImportError:
-    _HAS_ARVIZ = False
-
-
-def _require_arviz():
-    if not _HAS_ARVIZ:
-        raise ImportError('The ``arviz`` library is required for trace plots and R-hat. Install it with ``pip install arviz``.')
 
 
 def _require_plotly():
@@ -122,7 +113,8 @@ class PosteriorResults:
     :type generations: np.ndarray | None
     :param selection: The :class:`~easyreflectometry.analysis.chain.ChainSelection`
         that picked the draws, with its ``discard`` resolved to a number.
-    :param auto_discard: Stored generations the run's own trim discards.
+    :param auto_discard: Stored generations an automatic discard drops: the
+        burn-in, or what the trim of BUMPS discards when that is more.
     :type auto_discard: int | None
     :param burn_detected: ``False`` when BUMPS found no equilibrium and its trim
         kept the last half of the chain.
@@ -222,33 +214,27 @@ class PosteriorResults:
         """
         save_posterior(self, path)
 
-    def gelman_rubin(self) -> dict | None:
+    def gelman_rubin(self) -> dict:
         """Compute the Gelman-Rubin R-hat convergence diagnostic.
 
-        Requires the ``arviz`` library and at least two chains: in
+        Requires at least two chains: in
         :attr:`chains`, or in :attr:`draws` of shape ``(n_chains, n_draws,
         n_params)``. R-hat is undefined for a single chain.
 
-        :return: Dictionary mapping parameter name to R-hat value, or ``None``
-            if ``arviz`` is not available.
-        :rtype: dict | None
+        :return: Dictionary mapping parameter name to R-hat value.
+        :rtype: dict
         :raises ValueError: If there are not at least two chains.
         """
-        if not _HAS_ARVIZ:
-            warnings.warn(
-                'The ``arviz`` library is required for Gelman-Rubin R-hat. Install it with ``pip install arviz``.',
-                UserWarning,
-            )
-            return None
         chains = self.draws if self.chains is None else self.chains
         if chains.ndim < 3 or chains.shape[0] < 2:
             raise ValueError(
                 'Gelman-Rubin R-hat requires posterior draws with at least 2 chains '
                 '(shape ``(n_chains, n_draws, n_params)`` with ``n_chains >= 2``).'
             )
-        data = _to_arviz_data(chains, self.param_names)
-        rhat = _arviz.rhat(data)
-        return {name: float(rhat[name].values) for name in self.param_names}
+        # Named by column: arviz 1.x refuses variable names with a '/'.
+        columns = [str(i) for i in range(len(self.param_names))]
+        rhat = _arviz.rhat(_to_arviz_data(chains, columns))
+        return {name: float(rhat[column].values) for name, column in zip(self.param_names, columns)}
 
 
 def _tail_percentiles(credible_level: float) -> tuple[float, float]:
@@ -807,7 +793,7 @@ def plot_trace(
     :param dropped_chains: Indices of chains left out of the posterior, drawn in another colour.
     :type dropped_chains: Sequence[int]
     :param histogram_draws: Draws of the histograms, shape ``(n_samples, n_params)``;
-        all of ``draws`` by default.
+        by default the kept part of ``draws``, without the dropped chains.
     :type histogram_draws: np.ndarray | None
     :param max_chains: Largest number of chains drawn. Dropped chains come first,
         the others are a random subset.
@@ -836,12 +822,15 @@ def plot_trace(
         n_params = len(param_names)
         n_chains, n_draws, _ = draws.shape
         generations = np.arange(n_draws) if generations is None else np.asarray(generations)
-        histogram_draws = draws.reshape(-1, n_params) if histogram_draws is None else np.asarray(histogram_draws)
-        dropped = list(dropped_chains)[:max_chains]
         good = [c for c in range(n_chains) if c not in dropped_chains]
+        if histogram_draws is None:
+            kept = draws[good] if kept_from is None else draws[good][:, generations >= kept_from]
+            histogram_draws = kept.reshape(-1, n_params)
+        histogram_draws = np.asarray(histogram_draws)
+        dropped = sorted(set(dropped_chains))[:max_chains]
         n_good = min(len(good), max_chains - len(dropped))
         shown = sorted([*dropped, *np.random.default_rng(0).choice(good, n_good, replace=False)] if n_good else dropped)
-        stride = -(-n_draws // _TRACE_MAX_POINTS)
+        stride = max(1, math.ceil(n_draws / _TRACE_MAX_POINTS))
         fig = make_subplots(
             rows=n_params,
             cols=2,
@@ -881,7 +870,6 @@ def plot_trace(
             fig.update_layout(title=f'{len(shown)} of {n_chains} chains')
         return fig
 
-    _require_arviz()
     idata = _to_arviz_data(draws, param_names)
     _arviz.plot_trace(idata, var_names=param_names, **kwargs)
     return None
@@ -1043,6 +1031,7 @@ def plot_distribution(
         draws = draws.reshape(-1, draws.shape[-1])
     # draws shape: (n_samples, n_params)
 
+    percentiles = _tail_percentiles(credible_level)
     best_index: int | None = None
     if logp is not None:
         logp = np.asarray(logp).reshape(-1)
@@ -1084,7 +1073,7 @@ def plot_distribution(
 
         density_curve = _posterior_density_curve(values)
         y_range = _posterior_marginal_y_range(values, density_curve)
-        lower, upper = (float(v) for v in np.percentile(values, _tail_percentiles(credible_level)))
+        lower, upper = (float(v) for v in np.percentile(values, percentiles))
 
         # Credible-interval band first so it sits behind the density traces.
         if y_range is not None:
@@ -1252,6 +1241,17 @@ class PredictiveSamples:
         return median, lower, upper
 
 
+@contextlib.contextmanager
+def values_restored(parameters: Sequence[Parameter]):
+    """Put the values of `parameters` back when the block ends, also when it raises."""
+    values = [parameter.value for parameter in parameters]
+    try:
+        yield
+    finally:
+        for parameter, value in zip(parameters, values):
+            parameter.value = value
+
+
 def predictive_curves(
     draws: np.ndarray,
     parameters: Sequence[Parameter],
@@ -1288,28 +1288,27 @@ def predictive_curves(
     Raises
     ------
     ValueError
-        There are no draws, ``n_draws`` is below 1, or the columns and the
-        parameters differ in number.
+        There are no draws, they are not a table of samples by parameters,
+        ``n_draws`` is below 1, or the columns and the parameters differ in
+        number.
     """
     draws = np.asarray(draws)
     if n_draws < 1:
         raise ValueError(f'n_draws must be at least 1, got {n_draws}.')
     if not len(draws):
         raise ValueError('There are no posterior draws.')
+    if draws.ndim != 2:
+        raise ValueError(f'The draws must have the shape (n_samples, n_params), got {draws.shape}.')
     if draws.shape[1] != len(parameters):
         raise ValueError(f'The draws have {draws.shape[1]} columns but {len(parameters)} parameters were given.')
     rows = np.sort(np.random.default_rng(seed).choice(len(draws), min(n_draws, len(draws)), replace=False))
-    saved = [parameter.value for parameter in parameters]
     results = [[] for _ in evaluators]
-    try:
+    with values_restored(parameters):
         for row in rows:
             for parameter, value in zip(parameters, draws[row]):
                 parameter.value = float(value)
             for result, evaluate in zip(results, evaluators):
                 result.append(evaluate())
-    finally:
-        for parameter, value in zip(parameters, saved):
-            parameter.value = value
     return results
 
 

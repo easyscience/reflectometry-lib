@@ -3,7 +3,12 @@
 A sampling run is made by `MultiFitter.mcmc_sample` and continued by
 `MultiFitter.mcmc_extend`; `MultiFitter.select_posterior` chooses which
 of the stored draws to use (see [Fitting](fitting.md)). Its settings are
-`FitSettings.sampling`, which a project saves.
+`FitSettings.sampling`, which a project saves. By default the burn-in is
+discarded, and more where BUMPS finds that equilibrium came later.
+
+A chain can be continued while the data, the models, their resolution
+and constraints are those it was sampled with;
+`MultiFitter.extend_blocker` says what changed.
 
 ```python
 from easyreflectometry.analysis import ChainSelection, diagnose

@@ -390,25 +390,22 @@ class Summary:
     def _drawn_datasets(self) -> list[tuple[int, PolarizationChannel | None]]:
         """``(experiment key, channel)`` of every measured dataset the reflectivity figure draws.
 
-        The datasets of the last recorded fit, when there is one and they are still
-        loaded, so that the figure describes the fit the report's numbers come from,
-        and then those of the last recorded sampling run.
+        The datasets of the last recorded fit and then those of the last recorded
+        sampling run, as far as they are still loaded, so that the figure describes
+        the runs the report's numbers come from.
         Otherwise every dataset of every experiment: one per spin channel of a
         polarized experiment, one for an ordinary experiment.
         """
         experiments = self._project.experiments
-        run = self._project.last_fit
-        if run is not None:
-            fitted = []
-            sampled = self._project.last_sample
-            for key, _name, channel in (*run.inputs, *(sampled.inputs if sampled is not None else ())):
-                entry = (key, None if channel is None else PolarizationChannel(channel))
-                if entry not in fitted and self._is_loaded(*entry):
-                    fitted.append(entry)
-            if fitted:
-                return fitted
-
         drawn = []
+        for run in (self._project.last_fit, self._project.last_sample):
+            for key, _name, channel in run.inputs if run is not None else ():
+                entry = (key, None if channel is None else PolarizationChannel(channel))
+                if entry not in drawn and self._is_loaded(*entry):
+                    drawn.append(entry)
+        if drawn:
+            return drawn
+
         for key in sorted(experiments):
             channels = self._project.experiment_channels_at_index(key)
             drawn.extend([(key, channel) for channel in channels] if channels else [(key, None)])
@@ -772,7 +769,6 @@ class Summary:
         :func:`~easyreflectometry.plot.plot_volume_fraction`, in the same colours.
         """
         import plotly.graph_objects as go
-        from matplotlib.colors import to_rgba
         from plotly.subplots import make_subplots
 
         profiles = self._volume_fraction_profiles()
@@ -785,14 +781,13 @@ class Summary:
         for row, (name, profile) in enumerate(profiles, start=1):
             for index, (key, values) in enumerate(profile.fractions.items()):
                 color = color_cycle[index % len(color_cycle)]
-                red, green, blue, _ = to_rgba(color)
                 fig.add_trace(
                     go.Scatter(
                         x=np.asarray(profile.z),
                         y=np.asarray(values),
                         mode='lines',
                         fill='tozeroy',
-                        fillcolor=f'rgba({red * 255:.0f}, {green * 255:.0f}, {blue * 255:.0f}, 0.3)',
+                        fillcolor=_with_alpha(color, 0.3),
                         name=profile.labels[key],
                         legendgroup=f'model-{row}',
                         legendgrouptitle_text=name,
